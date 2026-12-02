@@ -54,3 +54,21 @@ output/
 *.gif
 *.zip
 *.tar.gz
+
+# Promo authoring is separate from the app; rendered media stays local.
+!/promo/
+/promo/*
+!/promo/spike-10s/
+/promo/spike-10s/*
+!/promo/spike-10s/README.md
+!/promo/spike-10s/STORYBOARD.md
+!/promo/spike-10s/WORKFLOW_RESEARCH.md
+!/promo/spike-10s/render.mjs
+!/promo/spike-10s/sound.py
+!/promo/spike-10s/build.command
+!/promo/spike-10s/live.mjs
+!/promo/spike-10s/live-build.command
+!/promo/spike-10s/LIVE_CUT.md
+!/promo/spike-10s/assets/
+/promo/spike-10s/assets/*
+!/promo/spike-10s/assets/README.md
