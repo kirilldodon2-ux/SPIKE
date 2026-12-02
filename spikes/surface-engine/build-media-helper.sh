@@ -9,6 +9,16 @@ sdk_options=()
 if [[ -n "${ONE_BUILD_SDK:-}" ]]; then
     sdk_options=(-isysroot "$ONE_BUILD_SDK")
 fi
+# Run the real stream with controlled callbacks, without system media access.
+xcrun clang -fobjc-arc -mmacosx-version-min=14.0 "${sdk_options[@]}" \
+  -I "$source_dir/include" -I "$source_dir/src" \
+  "$source_dir/tests/stream-consistency.m" \
+  "$source_dir/src/adapter/keys.m" "$source_dir/src/adapter/env.m" \
+  "$source_dir/src/adapter/now_playing.m" "$source_dir/src/private/MediaRemote.m" \
+  "$source_dir/src/utility/helpers.m" "$source_dir/src/utility/Debounce.m" \
+  -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
+  -o "$PWD/.build/media-helper-check"
+"$PWD/.build/media-helper-check"
 xcrun clang -dynamiclib -fobjc-arc -fvisibility=default -mmacosx-version-min=14.0 \
   "${sdk_options[@]}" \
   -I "$source_dir/include" -I "$source_dir/src" \

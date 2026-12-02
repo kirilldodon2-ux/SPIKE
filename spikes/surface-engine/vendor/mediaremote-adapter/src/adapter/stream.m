@@ -98,18 +98,6 @@ static void printData(NSDictionary *data, BOOL diff, BOOL pretty) {
     }
 }
 
-static void appForNotification(NSNotification *notification,
-                               void (^block)(NSRunningApplication *)) {
-    NSDictionary *userInfo = notification.userInfo;
-    id pidValue = userInfo[kMRMediaRemoteNowPlayingApplicationPIDUserInfoKey];
-    if (pidValue != nil) {
-        int pid = [pidValue intValue];
-        appForPID(pid, block);
-    } else {
-        block(nil);
-    }
-};
-
 typedef struct MetadataStats {
     BOOL trackTitleChanged;
     int identifyingTrackKeysIdentical;
@@ -255,227 +243,161 @@ extern void adapter_stream() {
       internalHandle(true);
     };
 
-    void (^requestNowPlayingApplicationPID)() = ^{
-      g_mediaRemote.getNowPlayingApplicationPID(
-          g_serialdispatchQueue, ^(int pid) {
-            if (pid == 0) {
-                liveData[kMRAProcessIdentifier] = nil;
-                handle();
-                return;
-            }
-            liveData[kMRAProcessIdentifier] = @(pid);
-            bool ok = appForPID(pid, ^(NSRunningApplication *process) {
-              if (process.bundleIdentifier != nil) {
-                  liveData[kMRABundleIdentifier] = process.bundleIdentifier;
-              }
-              handle();
-            });
-            if (!ok) {
-                handle();
-            }
-          });
-    };
-
-    void (^requestNowPlayingParentApplicationBundleIdentifier)() = ^{
-      g_mediaRemote.getNowPlayingClient(g_serialdispatchQueue, ^(id client) {
-        NSString *parentAppBundleID = nil;
-        if (client && [client respondsToSelector:@selector
-                              (parentApplicationBundleIdentifier)]) {
-            id result = [client
-                performSelector:@selector(parentApplicationBundleIdentifier)];
-            if ([result isKindOfClass:[NSString class]]) {
-                parentAppBundleID = result;
-            }
-        }
-        if (parentAppBundleID) {
-            liveData[kMRAParentApplicationBundleIdentifier] = parentAppBundleID;
-        } else {
-            [liveData removeObjectForKey:kMRAParentApplicationBundleIdentifier];
-        }
+    // Only one completed read may replace liveData. A notification invalidates
+    // its predecessor before debouncing, including callbacks still in flight.
+    __block NSUInteger readGeneration = 0;
+    __block NSUInteger deadlineGeneration = 0;
+    __block BOOL awaitingSnapshot = NO;
+    __block BOOL stopped = NO;
+    __block __weak void (^retryRead)(NSUInteger) = nil;
+    void (^requestAll)(NSUInteger) = ^(NSUInteger retries) {
+      const NSUInteger token = readGeneration;
+      __block BOOL finished = NO;
+      BOOL (^isCurrent)(void) = ^BOOL{
+        return token == readGeneration && !finished;
+      };
+      void (^clearCurrent)(void) = ^{
+        finished = YES;
+        [liveData removeAllObjects];
         handle();
-      });
-    };
-
-    void (^requestNowPlayingApplicationIsPlaying)() = ^{
-      g_mediaRemote.getNowPlayingApplicationIsPlaying(
-          g_serialdispatchQueue, ^(bool isPlaying) {
-            liveData[kMRAPlaying] = @(isPlaying);
-            handle();
-          });
-    };
-
-    void (^requestNowPlayingInfo)() = ^{
-      g_mediaRemote.getNowPlayingInfo(g_serialdispatchQueue, ^(
-                                          NSDictionary *information) {
-        NSString *serviceIdentifier =
-            information[kMRMediaRemoteNowPlayingInfoServiceIdentifier];
-        if (!isTestMode &&
-            [serviceIdentifier
-                isEqualToString:
-                    @"com.vandenbe.MediaRemoteAdapter.TestClient"]) {
+      };
+      g_mediaRemote.getNowPlayingApplicationPID(g_serialdispatchQueue, ^(int pid) {
+        if (!isCurrent()) return;
+        NSMutableDictionary *candidate = [NSMutableDictionary dictionary];
+        BOOL found = appForPID(pid, ^(NSRunningApplication *process) {
+          candidate[kMRAProcessIdentifier] = @(pid);
+          candidate[kMRABundleIdentifier] = process.bundleIdentifier;
+        });
+        if (!found || candidate[kMRABundleIdentifier] == nil) {
+            awaitingSnapshot = NO;
+            deadlineGeneration++;
+            clearCurrent();
             return;
         }
-        NSMutableDictionary *converted = convertNowPlayingInformation(
-            information, convert_micros, false, no_artwork);
-        // Transfer anything over from the existing live data.
-        if (liveData[kMRAProcessIdentifier] != nil) {
-            converted[kMRAProcessIdentifier] = liveData[kMRAProcessIdentifier];
-        }
-        if (liveData[kMRABundleIdentifier] != nil) {
-            converted[kMRABundleIdentifier] = liveData[kMRABundleIdentifier];
-        }
-        if (liveData[kMRAParentApplicationBundleIdentifier] != nil) {
-            converted[kMRAParentApplicationBundleIdentifier] =
-                liveData[kMRAParentApplicationBundleIdentifier];
-        }
-        if (liveData[kMRAPlaying] != nil) {
-            converted[kMRAPlaying] = liveData[kMRAPlaying];
-        }
-        // Use the old artwork data, since often the MediaRemote framework
-        // unloads the artwork and then loads it again shortly after.
-        // Only do this when the items have the same identity.
-        if (([converted[kMRAContentItemIdentifier] isKindOfClass:[NSString class]] ||
-             [converted[kMRAUniqueIdentifier] isKindOfClass:[NSString class]]) &&
-            isSameItemIdentity(liveData, converted) &&
-            liveData[kMRAArtworkData] != nil &&
-            liveData[kMRAArtworkData] != [NSNull null] &&
-            converted[kMRAArtworkData] == nil) {
-            converted[kMRAArtworkData] = liveData[kMRAArtworkData];
-            if (liveData[kMRAArtworkMimeType] != nil &&
-                liveData[kMRAArtworkMimeType] != [NSNull null] &&
-                converted[kMRAArtworkMimeType] == nil) {
-                converted[kMRAArtworkMimeType] = liveData[kMRAArtworkMimeType];
-            }
-        }
 
-        liveDataStats = compareIdentifyingTrackKeys(liveData, converted);
-        [liveData setDictionary:converted];
-        handleWithUpdatedStats();
+        dispatch_group_t group = dispatch_group_create();
+        __block BOOL excluded = NO;
+        __block NSString *clientBundleID = nil;
+        dispatch_group_enter(group);
+        g_mediaRemote.getNowPlayingClient(g_serialdispatchQueue, ^(id client) {
+          if (isCurrent()) {
+              if ([client respondsToSelector:@selector(bundleIdentifier)]) {
+                  id value = [client bundleIdentifier];
+                  if ([value isKindOfClass:[NSString class]]) clientBundleID = value;
+              }
+              if ([client respondsToSelector:@selector(parentApplicationBundleIdentifier)]) {
+                  id value = [client parentApplicationBundleIdentifier];
+                  if ([value isKindOfClass:[NSString class]] && [value length] > 0) {
+                      candidate[kMRAParentApplicationBundleIdentifier] = value;
+                  }
+              }
+          }
+          dispatch_group_leave(group);
+        });
+        dispatch_group_enter(group);
+        g_mediaRemote.getNowPlayingApplicationIsPlaying(g_serialdispatchQueue, ^(bool playing) {
+          if (isCurrent()) candidate[kMRAPlaying] = @(playing);
+          dispatch_group_leave(group);
+        });
+        dispatch_group_enter(group);
+        g_mediaRemote.getNowPlayingInfo(g_serialdispatchQueue, ^(NSDictionary *information) {
+          if (isCurrent()) {
+              excluded = !isTestMode && [information[kMRMediaRemoteNowPlayingInfoServiceIdentifier]
+                  isEqualToString:@"com.vandenbe.MediaRemoteAdapter.TestClient"];
+              [candidate addEntriesFromDictionary:convertNowPlayingInformation(
+                  information, convert_micros, false, no_artwork)];
+          }
+          dispatch_group_leave(group);
+        });
+        dispatch_group_notify(group, g_serialdispatchQueue, ^{
+          if (!isCurrent()) return;
+          if (excluded) {
+              finished = YES;
+              awaitingSnapshot = NO;
+              deadlineGeneration++;
+              return;
+          }
+          // Global getters have no transaction API. Check the owner again and
+          // reject a read that crossed a process change instead of relabelling it.
+          g_mediaRemote.getNowPlayingApplicationPID(g_serialdispatchQueue, ^(int currentPID) {
+            if (!isCurrent()) return;
+            if (currentPID != pid || (clientBundleID.length > 0 &&
+                ![clientBundleID isEqual:candidate[kMRABundleIdentifier]])) {
+                clearCurrent();
+                // A handoff's last event may already have arrived. Re-read
+                // once, sharing the original deadline, without waiting for it.
+                void (^retry)(NSUInteger) = retryRead;
+                if (retries > 0 && retry) retry(retries - 1);
+                return;
+            }
+            finished = YES;
+            awaitingSnapshot = NO;
+            deadlineGeneration++;
+            // Preserve pixels only for the same source and item. This must not
+            // carry a previous title, item identifier or playback state forward.
+            if (([candidate[kMRAContentItemIdentifier] isKindOfClass:[NSString class]] ||
+                 [candidate[kMRAUniqueIdentifier] isKindOfClass:[NSString class]]) &&
+                isSameItemIdentity(liveData, candidate) &&
+                liveData[kMRAArtworkData] != nil &&
+                liveData[kMRAArtworkData] != [NSNull null] &&
+                candidate[kMRAArtworkData] == nil) {
+                candidate[kMRAArtworkData] = liveData[kMRAArtworkData];
+                if (liveData[kMRAArtworkMimeType] != nil &&
+                    liveData[kMRAArtworkMimeType] != [NSNull null] &&
+                    candidate[kMRAArtworkMimeType] == nil) {
+                    candidate[kMRAArtworkMimeType] = liveData[kMRAArtworkMimeType];
+                }
+            }
+            liveDataStats = compareIdentifyingTrackKeys(liveData, candidate);
+            [liveData setDictionary:candidate];
+            handleWithUpdatedStats();
+          });
+        });
       });
     };
+    retryRead = requestAll;
 
-    void (^requestAll)() = ^{
-      requestNowPlayingApplicationPID();
-      requestNowPlayingParentApplicationBundleIdentifier();
-      requestNowPlayingApplicationIsPlaying();
-      requestNowPlayingInfo();
+    void (^refreshAll)(void) = ^{
+      if (stopped) return;
+      readGeneration++;
+      [peculiar_debounce cancel];
+      did_peculiar_debounce = NO;
+      // Superseding notifications must not postpone clearing stale metadata
+      // indefinitely when a getter never answers or the debounce never settles.
+      if (!awaitingSnapshot) {
+          awaitingSnapshot = YES;
+          const NSUInteger deadline = ++deadlineGeneration;
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                         g_serialdispatchQueue, ^{
+            if (stopped || !awaitingSnapshot || deadline != deadlineGeneration) return;
+            awaitingSnapshot = NO;
+            readGeneration++;
+            [debounce cancel];
+            [peculiar_debounce cancel];
+            did_peculiar_debounce = NO;
+            [liveData removeAllObjects];
+            handle();
+          });
+      }
+      [debounce call:^{ requestAll(1); }];
     };
-
-    void (^resetAll)() = ^{
-      [liveData removeAllObjects];
-    };
-
-    void (^refreshAll)() = ^{
-      resetAll();
-      requestAll();
-    };
-
-    // FIXME Is this foolproof? This continues and registers observers
-    // which might intervene with the initial requests.
-    requestAll();
 
     NSNotificationCenter *default_center = [NSNotificationCenter defaultCenter];
     NSNotificationCenter *shared_workscape_notification_center =
         [[NSWorkspace sharedWorkspace] notificationCenter];
 
-    // TODO Refactor the below two callbacks. They share a lot of code.
-
+    // Notifications announce a change. Their PID/state is not a coherent
+    // snapshot of the global current client returned by the getters.
     id is_playing_change_observer = [default_center
-        addObserverForName:
-            kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification
-                    object:nil
-                     queue:nil
-                usingBlock:^(NSNotification *notification) {
-                  dispatch_async(g_serialdispatchQueue, ^() {
-                    appForNotification(notification, ^(
-                                           NSRunningApplication *process) {
-                      if (process == nil) {
-                          // The process for this notification could not be
-                          // determined. Assume that there is no now playing
-                          // application anymore.
-                          resetAll();
-                          handle();
-                          return;
-                      }
-                      id isPlayingValue =
-                          notification.userInfo
-                              [kMRMediaRemoteNowPlayingApplicationIsPlayingUserInfoKey];
-                      if (isPlayingValue == nil) {
-                          return;
-                      }
-                      if (liveData[kMRABundleIdentifier] != nil &&
-                          process.bundleIdentifier != nil &&
-                          ![liveData[kMRABundleIdentifier]
-                              isEqual:process.bundleIdentifier]) {
-                          // This is a different process, reset all data.
-                          resetAll();
-                      }
-                      if (liveData[kMRAProcessIdentifier] != nil &&
-                          ![liveData[kMRAProcessIdentifier]
-                              isEqual:@(process.processIdentifier)]) {
-                          // This is a different process, reset all data.
-                          resetAll();
-                      }
-                      // Playback-state-only notifications do not change the
-                      // client or its artwork. Let the info observer refresh
-                      // metadata and timing in its normal debounced path.
-                      BOOL hasCurrentTrack = [liveData[kMRATitle] isKindOfClass:[NSString class]];
-                      liveData[kMRAProcessIdentifier] = @(process.processIdentifier);
-                      liveData[kMRABundleIdentifier] = process.bundleIdentifier;
-                      liveData[kMRAPlaying] = @([isPlayingValue boolValue]);
-                      if (hasCurrentTrack) {
-                          handle();
-                      } else {
-                          requestNowPlayingParentApplicationBundleIdentifier();
-                          requestNowPlayingInfo();
-                      }
-                    });
-                  });
-                }];
-
+        addObserverForName:kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification
+                    object:nil queue:nil usingBlock:^(NSNotification *notification) {
+          dispatch_async(g_serialdispatchQueue, refreshAll);
+        }];
     id info_change_observer = [default_center
         addObserverForName:kMRMediaRemoteNowPlayingInfoDidChangeNotification
-                    object:nil
-                     queue:nil
-                usingBlock:^(NSNotification *notification) {
-                  [debounce call:^{
-                    appForNotification(notification, ^(
-                                           NSRunningApplication *process) {
-                      if (process == nil) {
-                          // The process for this notification could not be
-                          // determined. Assume that there is no now playing
-                          // application anymore.
-                          resetAll();
-                          handle();
-                          return;
-                      }
-                      if (liveData[kMRABundleIdentifier] != nil &&
-                          process.bundleIdentifier != nil &&
-                          ![liveData[kMRABundleIdentifier]
-                              isEqual:process.bundleIdentifier]) {
-                          // This is a different process, reset all data.
-                          resetAll();
-                      }
-                      if (liveData[kMRAProcessIdentifier] != nil &&
-                          ![liveData[kMRAProcessIdentifier]
-                              isEqual:@(process.processIdentifier)]) {
-                          // This is a different process, reset all data.
-                          resetAll();
-                      }
-                      if (liveData[kMRAProcessIdentifier] == nil) {
-                          requestNowPlayingApplicationPID();
-                      }
-                      if (liveData[kMRAParentApplicationBundleIdentifier] ==
-                          nil) {
-                          requestNowPlayingParentApplicationBundleIdentifier();
-                      }
-                      if (liveData[kMRAPlaying] == nil) {
-                          requestNowPlayingApplicationIsPlaying();
-                      }
-                      requestNowPlayingInfo();
-                    });
-                  }];
-                }];
+                    object:nil queue:nil usingBlock:^(NSNotification *notification) {
+          dispatch_async(g_serialdispatchQueue, refreshAll);
+        }];
 
     // Register notifications for when applications are closed.
     id app_termination_observer = [shared_workscape_notification_center
@@ -497,9 +419,17 @@ extern void adapter_stream() {
                 }];
 
     g_mediaRemote.registerForNowPlayingNotifications(g_serialdispatchQueue);
+    dispatch_async(g_serialdispatchQueue, refreshAll);
 
     CFRunLoopRun();
 
+    dispatch_sync(g_serialdispatchQueue, ^{
+      stopped = YES;
+      readGeneration++;
+      [debounce cancel];
+      [peculiar_debounce cancel];
+      retryRead = nil;
+    });
     g_mediaRemote.unregisterForNowPlayingNotifications();
 
     [default_center removeObserver:is_playing_change_observer];
