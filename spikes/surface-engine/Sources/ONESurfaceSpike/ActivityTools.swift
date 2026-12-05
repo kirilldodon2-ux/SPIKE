@@ -184,9 +184,19 @@ struct MediaLaunchTarget: Identifiable {
     private var pendingSelectionRecheck: DispatchWorkItem?
     private let musicPlayers = MusicPlayerAdapter()
     private var musicSnapshots: [AmbientMediaSnapshot] = []
+    /// Bundle IDs of running apps, rebuilt only after a launch/termination instead of
+    /// enumerating every process on each 1 s media/audio update.
+    private var runningSourcesCache: Set<String>?
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     init() {
         refreshLaunchTargets()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.runningSourcesCache = nil }
+            })
+        }
         audio.onSnapshot = { [weak self] value in
             self?.audioSnapshot = value
             self?.publish()
@@ -334,7 +344,8 @@ struct MediaLaunchTarget: Identifiable {
         pendingSelectionRecheck?.cancel()
         pendingSelectionRecheck = nil
         let now = ProcessInfo.processInfo.systemUptime
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let running = runningSourcesCache ?? Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        runningSourcesCache = running
         let next = selection.select(media: mediaSnapshot, audio: audioSnapshot,
             runningSources: running, now: now, independent: musicSnapshots)
         if next.trackIdentifier != snapshot.trackIdentifier

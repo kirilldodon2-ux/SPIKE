@@ -31,44 +31,67 @@ final class ProbeSpectrum {
         window = (0..<Self.count).map { 0.5 - 0.5 * cos(2 * .pi * Float($0) / Float(Self.count - 1)) }
     }
 
+    private var magnitude = [Float](repeating: 0, count: count / 2)
+    private var scratch = [Float](repeating: 0, count: count / 2)
+    private var binHz = [Float](repeating: 0, count: count / 2)
+    private var layoutRate: Double = 0
+    private var bandBins: [Range<Int>] = []
+    private var magnitudeBins: [Range<Int>] = []
+
+    /// First bin whose centre frequency is >= hz, clamped to the analysed half-spectrum 1..<n/2.
+    private static func bin(atOrAbove hz: Double, sampleRate: Double) -> Int {
+        min(count / 2, max(1, Int((hz * Double(count) / sampleRate).rounded(.up))))
+    }
+
+    /// Bin layout depends only on the sample rate, so it is rebuilt once per device format
+    /// instead of recomputing every bin's frequency on each 30 Hz frame.
+    private func prepareLayout(_ sampleRate: Double) {
+        guard sampleRate != layoutRate else { return }
+        layoutRate = sampleRate
+        for bin in binHz.indices { binHz[bin] = bin == 0 ? 0 : Float(Double(bin) * sampleRate / Double(Self.count)) }
+        func range(_ low: Double, _ high: Double) -> Range<Int> {
+            let lower = Self.bin(atOrAbove: low, sampleRate: sampleRate)
+            return lower..<max(lower, Self.bin(atOrAbove: high, sampleRate: sampleRate))
+        }
+        bandBins = [range(20, 250), range(250, 4000), range(4000, 20000)]
+        magnitudeBins = [range(20, 320), range(320, 2800), range(2800, 11025)]
+    }
+
     func features(left: [Float], right: [Float], sampleRate: Double) -> ProbeFeatures {
         let n = Self.count
+        prepareLayout(sampleRate)
         var sum: Float = 0
         var peak: Float = 0
-        for bin in power.indices { power[bin] = 0 }
+        vDSP.fill(&power, with: 0)
         // Sum channel powers, not waveforms: opposite-phase stereo must not cancel.
         for channel in [left, right] {
-            for value in channel { sum += value * value; peak = max(peak, abs(value)) }
-            for index in 0..<n { real[index] = channel[index] * window[index] }
+            sum += vDSP.sumOfSquares(channel)
+            peak = max(peak, vDSP.maximumMagnitude(channel))
+            vDSP.multiply(channel, window, result: &real)
             transform.transform(inputReal: real, inputImaginary: imaginary,
                 outputReal: &resultReal, outputImaginary: &resultImaginary)
-            for bin in 1..<n / 2 {
-                power[bin] += resultReal[bin] * resultReal[bin]
-                    + resultImaginary[bin] * resultImaginary[bin]
+            resultReal.withUnsafeMutableBufferPointer { re in
+                resultImaginary.withUnsafeMutableBufferPointer { im in
+                    var split = DSPSplitComplex(realp: re.baseAddress!, imagp: im.baseAddress!)
+                    scratch.withUnsafeMutableBufferPointer { out in
+                        vDSP_zvmags(&split, 1, out.baseAddress!, 1, vDSP_Length(n / 2))
+                    }
+                }
             }
+            vDSP.add(power, scratch, result: &power)
         }
-        let ranges = [(20.0, 250.0), (250.0, 4000.0), (4000.0, 20000.0)]
-        let bands: [Float] = ranges.map { low, high in
-            var total: Float = 0
-            for bin in 1..<n / 2 {
-                let hz = Double(bin) * sampleRate / Double(n)
-                if hz >= low && hz < high { total += power[bin] }
-            }
-            return sqrt(total) / Float(n)
-        }
+        power[0] = 0  // DC is excluded, as before
+        let bands: [Float] = bandBins.map { sqrt(vDSP.sum(power[$0])) / Float(n) }
+        vForce.sqrt(power, result: &magnitude)
+        vDSP.divide(magnitude, Float(n), result: &magnitude)
+        let total = vDSP.sum(magnitude)
+        let weighted = vDSP.dot(binHz, magnitude)
+        vDSP.subtract(magnitude, previousMagnitude, result: &scratch)
+        vDSP.clip(scratch, to: 0...Float.greatestFiniteMagnitude, result: &scratch)
+        let flux = vDSP.sum(scratch)
+        previousMagnitude = magnitude
         var magnitudes = SIMD3<Float>(repeating: 0)
-        var total: Float = 0, weighted: Float = 0, flux: Float = 0
-        for bin in 1..<n / 2 {
-            let hz = Float(Double(bin) * sampleRate / Double(n))
-            let magnitude = sqrt(power[bin]) / Float(n)
-            total += magnitude
-            weighted += hz * magnitude
-            flux += max(0, magnitude - previousMagnitude[bin])
-            previousMagnitude[bin] = magnitude
-            if hz >= 20 && hz < 320 { magnitudes[0] += magnitude }
-            else if hz >= 320 && hz < 2800 { magnitudes[1] += magnitude }
-            else if hz >= 2800 && hz < 11025 { magnitudes[2] += magnitude }
-        }
+        for (index, bins) in magnitudeBins.enumerated() { magnitudes[index] = vDSP.sum(magnitude[bins]) }
         return ProbeFeatures(rms: sqrt(sum / Float(n * 2)), peak: peak, bands: bands,
             magnitudes: magnitudes, centroid: total > 0 ? min(1, weighted / total / 8000) : 0,
             flux: total > 0 ? min(1, flux / total) : 0)

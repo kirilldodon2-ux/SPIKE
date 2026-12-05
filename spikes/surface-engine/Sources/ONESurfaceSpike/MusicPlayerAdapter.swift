@@ -9,6 +9,8 @@ import CoreServices
     private var timer: DispatchSourceTimer?
     private var generation = 0
     private let queue = DispatchQueue(label: "local.one.music-player", qos: .utility)
+    /// Confined to `queue`: lets each 1 s tick send two Apple Events instead of ~9.
+    private let readCache = MusicPlayerEvents.ReadCache()
 
     func start() {
         guard timer == nil else { return }
@@ -16,8 +18,9 @@ import CoreServices
         let token = generation
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 1, leeway: .milliseconds(200))
+        let cache = readCache
         timer.setEventHandler { @Sendable [weak self] in
-            let result = MusicPlayerEvents.readPlayers()
+            let result = MusicPlayerEvents.readPlayers(cache: cache)
             Task { @MainActor [weak self] in
                 guard let self, self.generation == token else { return }
                 self.onSnapshots?(result.snapshots.map(\.snapshot))
@@ -31,6 +34,8 @@ import CoreServices
     func stop() {
         generation += 1
         timer?.cancel(); timer = nil
+        let cache = readCache
+        queue.async { cache.reset() }
         onSnapshots?([])
     }
 
@@ -103,17 +108,32 @@ enum MusicPlayerEvents {
     }
     struct Reading: Sendable { var snapshots: [Track] = []; var diagnostic: String? }
 
+    /// Per-player memory for the polling queue only. A tick re-reads just play state and
+    /// the current track ID; title/artist/album/progress are fetched again when the track or
+    /// play state changes, or every `fullReadInterval` to correct progress drift. Automation
+    /// permission is re-asked from TCC only every `permissionInterval` per PID, or after an error.
+    final class ReadCache: @unchecked Sendable {
+        struct Entry { var pid: pid_t; var track: Track?; var fullReadAt: TimeInterval; var permittedAt: TimeInterval }
+        static let fullReadInterval: TimeInterval = 10
+        static let permissionInterval: TimeInterval = 30
+        var entries: [Player: Entry] = [:]
+        func reset() { entries.removeAll() }
+    }
+
     static func running(_ player: Player) -> NSRunningApplication? {
         NSRunningApplication.runningApplications(withBundleIdentifier: player.rawValue).first
     }
 
-    static func readPlayers() -> Reading {
+    static func readPlayers(cache: ReadCache? = nil) -> Reading {
         var result = Reading()
         for player in Player.allCases {
-            guard let process = running(player) else { continue }
+            guard let process = running(player) else { cache?.entries[player] = nil; continue }
             do {
-                if let track = try read(player, pid: process.processIdentifier) { result.snapshots.append(track) }
+                let track = try cache.map { try readIncremental(player, pid: process.processIdentifier, cache: $0) }
+                    ?? read(player, pid: process.processIdentifier)
+                if let track { result.snapshots.append(track) }
             } catch {
+                cache?.entries[player] = nil
                 let error = error as NSError
                 result.diagnostic = error.code == errAEEventNotPermitted || error.code == errAEEventWouldRequireUserConsent
                     ? "Для независимого приоритета музыки: ПКМ → Разрешить Spotify и Music…"
@@ -123,12 +143,48 @@ enum MusicPlayerEvents {
         return result
     }
 
-    static func read(_ player: Player, pid: pid_t, includeProgress: Bool = true) throws -> Track? {
+    /// Cheap path for the polling timer; falls back to the full `read` when anything changed.
+    static func readIncremental(_ player: Player, pid: pid_t, cache: ReadCache) throws -> Track? {
+        let now = ProcessInfo.processInfo.systemUptime
+        var entry = cache.entries[player]
+        if entry?.pid != pid { entry = nil }
+        guard let known = entry, now - known.permittedAt < ReadCache.permissionInterval else {
+            let track = try read(player, pid: pid)
+            cache.entries[player] = .init(pid: pid, track: track, fullReadAt: now, permittedAt: now)
+            return track
+        }
+        let address = NSAppleEventDescriptor(processIdentifier: pid)
+        let state = try get(property(code("pPlS")), address: address)
+        guard let stateCode = state.coerce(toDescriptorType: typeEnumerated)?.enumCodeValue,
+              stateCode == code("kPSP") || stateCode == code("kPSp") else {
+            cache.entries[player]?.track = nil
+            return nil
+        }
+        let playing = stateCode == code("kPSP")
+        let id = try get(property(player.idProperty, of: property(code("pTrk"))), address: address).stringValue
+        if let cached = known.track, cached.id == id, cached.playing == playing,
+           now - known.fullReadAt < ReadCache.fullReadInterval {
+            // Same track and state: progress keeps extrapolating from its own sample clock.
+            let refreshed = Track(player: player, id: cached.id, title: cached.title, artist: cached.artist,
+                album: cached.album, progress: cached.progress, playing: playing, readAt: now)
+            cache.entries[player]?.track = refreshed
+            return refreshed
+        }
+        let track = try read(player, pid: pid, checkPermission: false)
+        cache.entries[player]?.track = track
+        cache.entries[player]?.fullReadAt = now
+        return track
+    }
+
+    static func read(_ player: Player, pid: pid_t, includeProgress: Bool = true,
+                     checkPermission: Bool = true) throws -> Track? {
         guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == player.rawValue else { return nil }
         let address = NSAppleEventDescriptor(processIdentifier: pid)
-        let permission = AEDeterminePermissionToAutomateTarget(address.aeDesc,
-            AEEventClass(typeWildCard), AEEventID(typeWildCard), false)
-        guard permission == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(permission)) }
+        if checkPermission {
+            let permission = AEDeterminePermissionToAutomateTarget(address.aeDesc,
+                AEEventClass(typeWildCard), AEEventID(typeWildCard), false)
+            guard permission == noErr else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(permission)) }
+        }
         let readAt = ProcessInfo.processInfo.systemUptime
         let state = try get(property(code("pPlS")), address: address)
         guard let stateCode = state.coerce(toDescriptorType: typeEnumerated)?.enumCodeValue,

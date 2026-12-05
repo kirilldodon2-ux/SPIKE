@@ -1,6 +1,13 @@
 # SPIKE 0.1.0 — installation preview
 
-Public installation preview `v0.1.0-preview.3`, app version 0.1.0, build 3. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.3).
+Public installation preview `v0.1.0-preview.4`, app version 0.1.0, build 4. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.4).
+
+## Changed in preview.4 · performance
+
+- The expanded Now Playing visual analyses audio with Accelerate (vDSP) instead of per-sample Swift loops. Frequency bins are laid out once per audio device, not on every frame.
+- Spotify and Apple Music are read incrementally: each second checks only play state and track ID. Title, artist, album and progress are re-read on a track or state change, or every 10 seconds. Automation permission is checked every 30 seconds instead of every second.
+- The list of running apps is cached and refreshed on app launch or quit.
+- On the owner's M3 Pro, with the player expanded and Spotify playing, SPIKE dropped from about 52–55% CPU (development build) to about 28% (release build). Most of what remains is the live visual and interface animation. The decorative logo effects (Pulse, Orbit, Breathe, VHS) still redraw at 30 fps; set the effect strength to 0 if you want the lowest background load.
 
 ## Changed in preview.3
 

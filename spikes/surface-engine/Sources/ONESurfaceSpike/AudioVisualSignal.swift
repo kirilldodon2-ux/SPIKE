@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import CoreAudio
 import os
@@ -152,10 +153,19 @@ private final class VisualAudioMailbox: @unchecked Sendable {
     func copy(into left: inout [Float], right: inout [Float]) -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
-        for i in 0..<ProbeSpectrum.count {
-            let index = (cursor + i) % ProbeSpectrum.count
-            left[i] = samples[index * 2]
-            right[i] = samples[index * 2 + 1]
+        // Oldest-first deinterleave of the ring in two contiguous runs (vDSP), not per sample.
+        let n = ProbeSpectrum.count, head = n - cursor
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                samples.withMemoryRebound(to: DSPComplex.self, capacity: n) { pairs in
+                    var tail = DSPSplitComplex(realp: l.baseAddress!, imagp: r.baseAddress!)
+                    vDSP_ctoz(pairs + cursor, 2, &tail, 1, vDSP_Length(head))
+                    if cursor > 0 {
+                        var wrapped = DSPSplitComplex(realp: l.baseAddress! + head, imagp: r.baseAddress! + head)
+                        vDSP_ctoz(pairs, 2, &wrapped, 1, vDSP_Length(cursor))
+                    }
+                }
+            }
         }
         return frames
     }
