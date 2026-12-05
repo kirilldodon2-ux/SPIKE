@@ -9,6 +9,8 @@ import CoreServices
     private var timer: DispatchSourceTimer?
     private var generation = 0
     private let queue = DispatchQueue(label: "local.one.music-player", qos: .utility)
+    /// User commands do not queue behind a polling tick.
+    private let commandQueue = DispatchQueue(label: "local.one.music-command", qos: .userInitiated)
     /// Confined to `queue`: lets each 1 s tick send two Apple Events instead of ~9.
     private let readCache = MusicPlayerEvents.ReadCache()
 
@@ -21,14 +23,29 @@ import CoreServices
         let cache = readCache
         timer.setEventHandler { @Sendable [weak self] in
             let result = MusicPlayerEvents.readPlayers(cache: cache)
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == token else { return }
-                self.onSnapshots?(result.snapshots.map(\.snapshot))
-                self.onDiagnostic?(result.diagnostic)
-            }
+            Task { @MainActor [weak self] in self?.deliver(result, token: token) }
         }
         self.timer = timer
         timer.resume()
+    }
+
+    private func deliver(_ result: MusicPlayerEvents.Reading, token: Int) {
+        guard generation == token, timer != nil else { return }
+        onSnapshots?(result.snapshots.map(\.snapshot))
+        onDiagnostic?(result.diagnostic)
+    }
+
+    /// After a transport command, read again shortly instead of waiting up to a full
+    /// 1 s tick, so the play/pause icon and the new track appear promptly.
+    private func refreshSoon(_ player: MusicPlayerEvents.Player) {
+        let token = generation, cache = readCache
+        for delay in [0.12, 0.45] {
+            queue.asyncAfter(deadline: .now() + delay) { @Sendable [weak self] in
+                cache.entries[player]?.track = nil
+                let result = MusicPlayerEvents.readPlayers(cache: cache)
+                Task { @MainActor [weak self] in self?.deliver(result, token: token) }
+            }
+        }
     }
 
     func stop() {
@@ -57,9 +74,17 @@ import CoreServices
               let player = MusicPlayerEvents.Player(rawValue: source),
               let pid = MusicPlayerEvents.running(player)?.processIdentifier,
               let id = target.trackIdentifier else { completion(nil); return }
+        let cache = readCache
         queue.async {
             let result = try? MusicPlayerEvents.seek(to: position, player: player, pid: pid,
                                                      expectedID: id, isCurrent: isCurrent)
+            // Keep the incremental reader from reusing the pre-seek progress sample.
+            if let result {
+                cache.entries[player]?.track = result
+                cache.entries[player]?.fullReadAt = ProcessInfo.processInfo.systemUptime
+            } else {
+                cache.entries[player]?.track = nil
+            }
             Task { @MainActor in completion(result) }
         }
     }
@@ -70,7 +95,11 @@ import CoreServices
               let process = MusicPlayerEvents.running(player),
               let id = target.trackIdentifier else { return }
         let pid = process.processIdentifier
-        queue.async { [weak self] in
+        // Only play/pause gets an early re-read: its artwork does not change. A next/previous
+        // read that lands before the system helper has the new cover blanked the artwork
+        // for a moment, so track changes keep the regular 1 s cadence.
+        if command == .toggle { refreshSoon(player) }
+        commandQueue.async { [weak self] in
             do {
                 try MusicPlayerEvents.send(command, player: player, pid: pid, expectedTrackID: id)
             } catch {
@@ -223,8 +252,11 @@ enum MusicPlayerEvents {
     }
 
     static func send(_ command: Command, player: Player, pid: pid_t, expectedTrackID: String) throws {
-        guard let current = try read(player, pid: pid, includeProgress: false), current.id == expectedTrackID else { return }
+        // One ID read (not a full metadata read) keeps the command aimed at the shown track
+        // while letting it reach the player sooner.
         let address = NSAppleEventDescriptor(processIdentifier: pid)
+        guard try get(property(player.idProperty, of: property(code("pTrk"))), address: address).stringValue
+                == expectedTrackID else { return }
         _ = try event(player.commandClass, id: code(command.rawValue), address: address)
     }
 

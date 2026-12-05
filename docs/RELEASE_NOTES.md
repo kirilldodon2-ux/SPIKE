@@ -2,12 +2,18 @@
 
 Public installation preview `v0.1.0-preview.4`, app version 0.1.0, build 4. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.4).
 
-## Changed in preview.4 · performance
+## Changed in preview.4 · hardware optimization
 
 - The expanded Now Playing visual analyses audio with Accelerate (vDSP) instead of per-sample Swift loops. Frequency bins are laid out once per audio device, not on every frame.
 - Spotify and Apple Music are read incrementally: each second checks only play state and track ID. Title, artist, album and progress are re-read on a track or state change, or every 10 seconds. Automation permission is checked every 30 seconds instead of every second.
 - The list of running apps is cached and refreshed on app launch or quit.
+- Transport feels quicker: play/pause re-reads the player right after the command, the icon swaps with a system symbol transition, and commands no longer wait behind a polling tick.
+- The timeline grabs anywhere on its row (bar and time labels), glides between updates, grows on hover and never ignores a new drag while an earlier seek is still answering.
 - On the owner's M3 Pro, with the player expanded and Spotify playing, SPIKE dropped from about 52–55% CPU (development build) to about 28% (release build). Most of what remains is the live visual and interface animation. The decorative logo effects (Pulse, Orbit, Breathe, VHS) still redraw at 30 fps; set the effect strength to 0 if you want the lowest background load.
+
+### Known issue in preview.4
+
+With the experimental **Liquid Glass** material, parts of the expanded panel can let the pointer through to the app or desktop underneath, so a click meant for SPIKE may land on another window. Until this is fixed, switch the surface material in Deep SPIKE → «Внешний вид» (Appearance) if this happens to you.
 
 ## Changed in preview.3
 

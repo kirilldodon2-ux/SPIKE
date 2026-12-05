@@ -624,6 +624,7 @@ private struct AmbientMediaView: View {
                             Button(action: controller.togglePlayback) {
                                 Image(systemName: controller.snapshot.state == .playing
                                       ? "pause.fill" : "play.fill")
+                                    .contentTransition(.symbolEffect(.replace))
                                     .frame(width: 28, height: 28)
                             }
                             .buttonStyle(SurfaceButtonStyle(prominent: true))

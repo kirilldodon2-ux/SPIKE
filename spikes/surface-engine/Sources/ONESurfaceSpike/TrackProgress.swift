@@ -68,6 +68,7 @@ struct TrackProgressView: View {
     @State private var hover = false
     @State private var dragPosition: TimeInterval?
     @State private var pendingPosition: TimeInterval?
+    @State private var barWidth: CGFloat = 0
 
     init(progress: TrackProgress, active: Bool, canSeek: Bool,
          enableSeeking: (() -> Void)?, seek: @escaping Seek) {
@@ -99,30 +100,44 @@ struct TrackProgressView: View {
                     GeometryReader { geometry in
                         let width = geometry.size.width
                         let x = width * elapsed / progress.duration
+                        let dragging = dragPosition != nil
+                        let engaged = hover || dragging
+                        let knob: CGFloat = dragging ? 10 : 7
                         ZStack(alignment: .leading) {
-                            Capsule().fill(appearance.primary.opacity(0.20))
+                            Capsule().fill(appearance.primary.opacity(engaged ? 0.26 : 0.20))
                             Capsule().fill(appearance.primary.opacity(0.82)).frame(width: x)
-                            if hover || dragPosition != nil || pendingPosition != nil {
+                            if engaged || pendingPosition != nil {
                                 Circle().fill(appearance.primary)
-                                    .frame(width: 6, height: 6).offset(x: min(max(0, x - 3), max(0, width - 6)))
+                                    .frame(width: knob, height: knob)
+                                    .offset(x: min(max(0, x - knob / 2), max(0, width - knob)))
+                                    .transition(.scale(scale: 0.4).combined(with: .opacity))
                             }
                         }
-                        .frame(height: 2)
+                        .frame(height: engaged ? 4 : 2)
+                        // Playback ticks at 5 Hz; a matching linear glide keeps the bar moving
+                        // continuously. While dragging the bar follows the pointer 1:1.
+                        .animation(reduceMotion || dragging ? nil : .linear(duration: 0.2), value: x)
+                        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.82), value: engaged)
+                        .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.75), value: dragging)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0)
-                            .onChanged { gesture in
-                                guard pendingPosition == nil else { return }
-                                dragPosition = position(at: gesture.location.x, width: width)
-                            }
-                            .onEnded { gesture in
-                                dragPosition = nil
-                                if let value = position(at: gesture.location.x, width: width) { commit(value) }
-                            })
+                        .onAppear { barWidth = width }
+                        .onChange(of: width) { _, value in barWidth = value }
                     }
                     .frame(height: 13)
                     times(current, total)
                 }
+                // The whole row (bar and time labels) is the grab area, not just the thin bar.
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        // A newer drag always wins; the controller drops stale seek replies.
+                        pendingPosition = nil
+                        dragPosition = position(at: gesture.location.x, width: barWidth)
+                    }
+                    .onEnded { gesture in
+                        dragPosition = nil
+                        if let value = position(at: gesture.location.x, width: barWidth) { commit(value) }
+                    })
                 .onHover { hover = $0 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Позиция трека")
@@ -171,7 +186,7 @@ struct TrackProgressView: View {
     }
 
     private func commit(_ value: TimeInterval) {
-        guard active, canSeek, pendingPosition == nil else { return }
+        guard active, canSeek else { return }
         let target = min(progress.duration - 0.25, max(0, value))
         pendingPosition = target
         seek(target) { pendingPosition = nil }
