@@ -7,7 +7,7 @@
   <p><strong>A little space on either side.</strong></p>
   <p>Music on the left. Mirror on the right.</p>
   <p>
-    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6">Download the preview</a> ·
+    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7">Download the preview</a> ·
     <a href="docs/INSTALL.md">First launch</a> ·
     <a href="docs/MANIFESTO.ru.md">Манифест · RU</a>
   </p>
@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/f63f63b8-74e8-4159-977b-9839b7b357a2
 
 <div align="center">
 
-**New · [preview.6 «clear and simple»](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6)** — the ultimate 0.1.0 update<br>
+**New · [preview.7 «fit and finish»](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7)** — on top of the ultimate 0.1.0 update<br>
 Liquid Glass your way · one gesture for settings · English UI · a timeline for every source
 
 </div>
@@ -110,7 +110,7 @@ The artwork and personal image stay nearby. Hover to open; move away to return t
 
 ## Try SPIKE
 
-Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6) and download **SPIKE-0.1.0-preview.6-arm64.dmg** under Assets.
+Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7) and download **SPIKE-0.1.0-preview.7-arm64.dmg** under Assets.
 
 1. Open the DMG and drag **SPIKE.app** to **Applications**.
 2. Launch SPIKE from Applications.

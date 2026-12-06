@@ -1,6 +1,12 @@
 # SPIKE 0.1.0 — installation preview
 
-Public installation preview `v0.1.0-preview.6`, app version 0.1.0, build 6. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6).
+Public installation preview `v0.1.0-preview.7`, app version 0.1.0, build 7. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7).
+
+## Changed in preview.7 · fit and finish
+
+- **Settings always fit.** With Solid and Transparent background, the opacity slider now sits in the Transparent row, so Deep SPIKE no longer slides over the player or squeezes More… and Done against the edge. With Liquid Glass, Tint shares the colour row and Depth takes the row below, so nothing is cut off.
+- **Long GIFs work.** GIFs with more than 240 frames are thinned evenly at the same speed instead of being refused. Files up to 40 MB are accepted (was 16 MB).
+- **A tidy installer.** The DMG opens as a small window with SPIKE beside Applications and the SPIKE icon on the disk.
 
 ## Changed in preview.6 · clear and simple
 
