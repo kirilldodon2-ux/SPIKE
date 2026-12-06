@@ -64,13 +64,24 @@ if [[ -f "$project_root/LICENSE" ]]; then
 else
     print -- "Собственная лицензия ещё не выбрана; пакет для локальной preview-проверки."
 fi
-hdiutil create -volname SPIKE -srcfolder "$task_stage/payload" -format UDZO "$task_stage/image.dmg"
+# Finder layout: fixed window, SPIKE beside Applications, notes below; SPIKE icon for the volume.
+cp "$bundle/Contents/Resources/SPIKE-icon.icns" "$task_stage/payload/.VolumeIcon.icns"
+/usr/bin/python3 -I "$PWD/dmg-layout.py" "$task_stage/layout.DS_Store"
+cp "$task_stage/layout.DS_Store" "$task_stage/payload/.DS_Store"
+hdiutil create -volname SPIKE -srcfolder "$task_stage/payload" -format UDRW "$task_stage/rw.dmg"
+mkdir -p "$task_stage/rw"
+hdiutil attach -readwrite -nobrowse -noautoopen -mountpoint "$task_stage/rw" "$task_stage/rw.dmg"
+xcrun SetFile -a C "$task_stage/rw"
+hdiutil detach "$task_stage/rw"
+hdiutil convert "$task_stage/rw.dmg" -format UDZO -o "$task_stage/image.dmg"
 hdiutil verify "$task_stage/image.dmg"
 hdiutil attach -readonly -nobrowse -mountpoint "$task_stage/mount" "$task_stage/image.dmg"
 task_mounted=1
 codesign --verify --deep --strict "$task_stage/mount/SPIKE.app"
 diff -rq "$bundle" "$task_stage/mount/SPIKE.app"
 cmp "$instruction" "$task_stage/mount/START.txt"
+cmp "$task_stage/layout.DS_Store" "$task_stage/mount/.DS_Store"
+cmp "$bundle/Contents/Resources/SPIKE-icon.icns" "$task_stage/mount/.VolumeIcon.icns"
 [[ "$(readlink "$task_stage/mount/Applications")" == /Applications ]] || fail "Неверный Applications shortcut."
 if [[ -f "$project_root/LICENSE" ]]; then
     cmp "$project_root/LICENSE" "$task_stage/mount/LICENSE.txt"

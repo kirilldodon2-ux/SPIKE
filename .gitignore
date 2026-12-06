@@ -35,6 +35,7 @@
 !/spikes/surface-engine/build.command
 !/spikes/surface-engine/build-media-helper.sh
 !/spikes/surface-engine/package-preview.command
+!/spikes/surface-engine/dmg-layout.py
 !/spikes/surface-engine/Sources/
 !/spikes/surface-engine/vendor/
 !/spikes/surface-engine/Branding/
