@@ -20,6 +20,26 @@ https://github.com/user-attachments/assets/f63f63b8-74e8-4159-977b-9839b7b357a2
 
 <p align="center"><sub>SPIKE GOES LIVE</sub></p>
 
+<div align="center">
+
+**New · [preview.6 «clear and simple»](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6)** — the ultimate 0.1.0 update<br>
+Liquid Glass your way · one gesture for settings · English UI · a timeline for every source
+
+</div>
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><strong>Lives at the notch</strong><br>Hover to open, move away to tuck it back. No dock icon, no window to manage.</td>
+    <td width="33%" valign="top"><strong>Music you can look at</strong><br>Artwork, controls, a live timeline and an ASCII visual that breathes with your Mac’s sound.</td>
+    <td width="33%" valign="top"><strong>A mirror in one click</strong><br>Click for a selfie, hold for video with sound. Files land on your Mac, nowhere else.</td>
+  </tr>
+  <tr>
+    <td valign="top"><strong>Real Liquid Glass</strong><br>Clear or frosted, tinted in your colour, with depth you dial in. It stays exactly as you set it.</td>
+    <td valign="top"><strong>One gesture away</strong><br>Right-click or two-finger tap opens Deep SPIKE right under the live surface. Again to close.</td>
+    <td valign="top"><strong>Light on the Mac</strong><br>Native Swift, AppKit, SwiftUI and Metal, vDSP audio analysis. About half the CPU of earlier builds with the player open.</td>
+  </tr>
+</table>
+
 ## Small, on purpose
 
 Not every useful moment needs a whole window.
@@ -38,7 +58,7 @@ Two everyday things, carefully made. That is the shape of SPIKE.
 
 See the current track, artwork and playback controls without leaving your work. Click the artwork or track details to return to the source app.
 
-The timeline shows elapsed time and duration when the source provides both. With macOS Automation access, you can seek in Spotify and Apple Music from the timeline.
+Every source that reports its position now gets a timeline with elapsed time and duration. With macOS Automation access, you can seek in Spotify and Apple Music right from it; browsers and other players show it read-only.
 
 Playing music gets priority over browser media and incidental playback. The ASCII visual moves with the Mac's output audio and carries colours from the artwork into its own palette. When the audio is quiet, the visual is quiet too.
 
@@ -51,6 +71,12 @@ Open Mirror for a camera preview. Click for a photo. Hold to start a video with 
 Photos and videos are saved on your Mac, to Desktop or a folder you choose. The camera opens when you choose Mirror; the microphone is added only for a recording you start.
 
 ![Mirror in its recording view, with red corner brackets](docs/assets/spike-mirror.png)
+
+## Liquid Glass, your way
+
+On macOS 26 and later SPIKE can wear Apple’s native Liquid Glass. Pick **Clear glass** for the see-through look or keep it frosted, add a **Tint** in the SPIKE colour, and set **Depth**, a soft veil that keeps text readable over busy or white windows. The glass holds its look everywhere: Now Playing, Mirror, settings, collapsed or open.
+
+![SPIKE Now Playing on native Liquid Glass](docs/assets/spike-glass.png)
 
 ## Make the little space yours
 
