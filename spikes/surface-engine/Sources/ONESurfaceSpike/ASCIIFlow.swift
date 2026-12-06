@@ -38,16 +38,16 @@ private struct FlowUniforms {
 
     init(device: any MTLDevice) throws {
         self.device = device
-        guard let queue = device.makeCommandQueue() else { throw flowError("Metal queue недоступна") }
+        guard let queue = device.makeCommandQueue() else { throw flowError("Metal queue unavailable") }
         self.queue = queue
         let url = Bundle.main.url(forResource: "ASCIIFlow", withExtension: "metal")
             ?? Bundle.module.url(forResource: "ASCIIFlow", withExtension: "metal")
-        guard let url else { throw flowError("Shader ASCII Flow не найден") }
+        guard let url else { throw flowError("ASCII Flow shader not found") }
         let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: nil)
         let names = ["flowAdvect", "flowForce", "flowDivergence", "flowPressure", "flowProject"]
         var pipelines: [String: any MTLComputePipelineState] = [:]
         for name in names {
-            guard let function = library.makeFunction(name: name) else { throw flowError("Shader \(name) не найден") }
+            guard let function = library.makeFunction(name: name) else { throw flowError("Shader \(name) not found") }
             pipelines[name] = try device.makeComputePipelineState(function: function)
         }
         self.pipelines = pipelines
@@ -61,7 +61,7 @@ private struct FlowUniforms {
                 width: 96, height: 64, mipmapped: false)
             descriptor.usage = [.shaderRead, .shaderWrite]
             descriptor.storageMode = .shared
-            guard let texture = device.makeTexture(descriptor: descriptor) else { throw flowError("Flow texture недоступна") }
+            guard let texture = device.makeTexture(descriptor: descriptor) else { throw flowError("Flow texture unavailable") }
             let zeros = [Float](repeating: 0, count: 96 * 64 * 4)
             zeros.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, 96, 64),
                 mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 96 * 16) }
@@ -82,7 +82,7 @@ private struct FlowUniforms {
             guard let context = CGContext(data: memory.baseAddress, width: width, height: height,
                 bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-                throw flowError("Glyph atlas недоступен")
+                throw flowError("Glyph atlas unavailable")
             }
             let font = CTFontCreateWithName("Menlo" as CFString, 23, nil)
             for (i, character) in Array(" .:-=+*#%@" + " ·°oO0@#%8" + " /\\|<>[]{}").enumerated() {
@@ -97,7 +97,7 @@ private struct FlowUniforms {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
             width: width, height: height, mipmapped: false)
         descriptor.usage = .shaderRead
-        guard let atlas = device.makeTexture(descriptor: descriptor) else { throw flowError("Glyph texture недоступна") }
+        guard let atlas = device.makeTexture(descriptor: descriptor) else { throw flowError("Glyph texture unavailable") }
         bytes.withUnsafeBytes { atlas.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
             withBytes: $0.baseAddress!, bytesPerRow: width * 4) }
         return atlas
@@ -106,7 +106,7 @@ private struct FlowUniforms {
     private func compute(_ name: String, _ textures: [any MTLTexture],
                          _ uniforms: FlowUniforms, in command: any MTLCommandBuffer) throws {
         guard let encoder = command.makeComputeCommandEncoder(), let pipeline = pipelines[name] else {
-            throw flowError("Metal compute encoder недоступен")
+            throw flowError("Metal compute encoder unavailable")
         }
         encoder.setComputePipelineState(pipeline)
         for (i, texture) in textures.enumerated() { encoder.setTexture(texture, index: i) }
@@ -174,7 +174,7 @@ private struct FlowUniforms {
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
             failed = true
             inFlight.signal()
-            failure?("Metal render encoder недоступен")
+            failure?("Metal render encoder unavailable")
             return
         }
         encoder.setRenderPipelineState(renderPipeline)
@@ -390,7 +390,7 @@ struct ASCIIFlowCanvas: NSViewRepresentable {
         view.preferredFramesPerSecond = 30
         view.isPaused = true
         do {
-            guard let device = view.device else { throw flowError("Metal недоступен") }
+            guard let device = view.device else { throw flowError("Metal unavailable") }
             let renderer = try ASCIIFlowRenderer(device: device)
             renderer.controller = controller
             renderer.palette = palette
@@ -399,7 +399,7 @@ struct ASCIIFlowCanvas: NSViewRepresentable {
             context.coordinator.renderer = renderer
             view.delegate = renderer
         } catch {
-            let message = "ASCII Flow недоступен: \(error.localizedDescription)"
+            let message = "ASCII Flow unavailable: \(error.localizedDescription)"
             Task { @MainActor in controller.rendererFailed(message) }
         }
         return view
@@ -441,7 +441,7 @@ struct AudioVisualStage: View {
         .frame(width: SurfaceLayout.mediaTileSize, height: SurfaceLayout.mediaTileSize)
         .clipShape(RoundedRectangle(cornerRadius: SurfaceLayout.mediaTileCornerRadius, style: .continuous))
         .surfaceInkLegibility()
-        .accessibilityLabel("Аудиореактивный поток")
+        .accessibilityLabel("Audio-reactive flow")
     }
 }
 
@@ -459,15 +459,15 @@ struct VisualSettingsView: View {
     @ObservedObject var controller: AudioVisualController
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Аудиореактивный визуал").font(.system(size: 14, weight: .medium))
+            Text("Audio-reactive visual").font(.system(size: 14, weight: .medium))
             HStack {
-                Text("Интенсивность").font(.system(size: 12))
+                Text("Intensity").font(.system(size: 12))
                 Spacer()
                 Text("\(Int(controller.strength * 100))%")
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
             }
             Slider(value: $controller.strength, in: 0...1).tint(.mint)
-                .accessibilityLabel("Интенсивность визуала")
+                .accessibilityLabel("Visual intensity")
             if let diagnostic = controller.diagnostic {
                 Text(diagnostic).font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -489,7 +489,7 @@ struct VisualSettingsView: View {
 
 @MainActor func checkASCIIFlowAppearance() {
     do {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw flowError("Metal недоступен") }
+        guard let device = MTLCreateSystemDefaultDevice() else { throw flowError("Metal unavailable") }
         try ASCIIFlowRenderer(device: device).checkAppearance()
     } catch { fatalError("Appearance Metal check failed: \(error)") }
 }

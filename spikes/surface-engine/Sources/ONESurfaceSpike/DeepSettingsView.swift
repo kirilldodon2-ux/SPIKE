@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum DeepSettingsPage: String, CaseIterable {
-    case appearance = "Внешний вид", identity = "Картинка", visual = "Визуал"
+    case appearance = "Appearance", identity = "Image", visual = "Visual"
 }
 
 /// UI commands stay in AppKit; values continue to belong to the existing controllers.
@@ -15,6 +15,7 @@ struct DeepSettingsActions {
     var toggleSystemColors: () -> Void = {}
     var resetColor: () -> Void = {}
     var changeOpacity: (Double) -> Void = { _ in }
+    var changeGlass: (SurfaceGlassSettings) -> Void = { _ in }
     var additional: () -> Void = {}
 }
 
@@ -26,11 +27,12 @@ struct DeepSettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(appearance.primary.opacity(0.10)).frame(height: 1)
                 .accessibilityHidden(true)
-            DeepSegments(title: "Страница настроек", selection: $state.settingsPage,
+            DeepSegments(title: "Settings page", selection: $state.settingsPage,
                 options: DeepSettingsPage.allCases.map { ($0, $0.rawValue) }, height: 26)
                 .padding(.top, 10)
                 .padding(.bottom, 16)
-            ScrollView {
+            // Fixed-height page: no scroll surface. Each page is laid out to fit.
+            VStack(spacing: 0) {
                 Group {
                     switch state.settingsPage {
                     case .appearance: DeepAppearanceSettings(state: state)
@@ -41,19 +43,21 @@ struct DeepSettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .clipped()
             HStack {
                 Button(action: state.settingsActions.additional) {
                     HStack(spacing: 10) {
-                        Text("Дополнительно…")
+                        Text("More…")
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
                     }
                     .padding(.trailing, 8).frame(height: 28)
                 }
                 .buttonStyle(DeepControlStyle())
-                .accessibilityLabel("Дополнительно…")
+                .accessibilityLabel("More…")
                 Spacer()
                 Button(action: state.settingsActions.close) {
-                    Text("Готово").padding(.horizontal, 16).frame(minWidth: 70, minHeight: 28)
+                    Text("Done").padding(.horizontal, 16).frame(minWidth: 70, minHeight: 28)
                 }
                     .buttonStyle(DeepControlStyle(filled: true, radius: 14))
             }
@@ -66,7 +70,7 @@ struct DeepSettingsView: View {
         .padding(.bottom, 14)
         .surfaceInkLegibility()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Настройки SPIKE")
+        .accessibilityLabel("SPIKE settings")
     }
 }
 
@@ -84,43 +88,60 @@ private struct DeepAppearanceSettings: View {
         return Color(.sRGB, red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z))
     }
 
+    /// Glass knobs replace the solid-only rows, so the fixed-height page needs no scrolling.
+    private var showsGlass: Bool { state.appearance.isGlass && appearance.isGlass }
+    private var glass: SurfaceGlassSettings { state.appearance.glass }
+    private func glassBinding<T>(_ keyPath: WritableKeyPath<SurfaceGlassSettings, T>) -> Binding<T> {
+        Binding(get: { state.appearance.glass[keyPath: keyPath] }, set: { value in
+            var next = state.appearance.glass
+            next[keyPath: keyPath] = value
+            state.settingsActions.changeGlass(next)
+        })
+    }
+
     var body: some View {
         DeepColumns {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("Материал")
-                    DeepSegments(title: "Материал", selection: Binding(get: { state.appearance.material }, set: { value in
+                    Text("Material")
+                    DeepSegments(title: "Material", selection: Binding(get: { state.appearance.material }, set: { value in
                         guard value != .glass || SurfaceMaterialView.glassAvailable else { return }
                         if value != state.appearance.material { state.settingsActions.toggleGlass() }
-                    }), options: [(.solid, "Обычный"), (.glass, "Liquid Glass")],
+                    }), options: [(.solid, "Solid"), (.glass, "Liquid Glass")],
                         disabled: SurfaceMaterialView.glassAvailable ? [] : [.glass])
                 }
-                Toggle("Прозрачный фон", isOn: Binding(get: { state.appearance.isTransparent }, set: { value in
-                    if value != state.appearance.isTransparent { state.settingsActions.toggleTransparency() }
-                }))
-                .toggleStyle(DeepSwitchStyle()).disabled(appearance.isGlass)
+                if showsGlass {
+                    Toggle("Clear glass", isOn: glassBinding(\.isClear))
+                        .toggleStyle(DeepSwitchStyle())
+                        .help("Off: frosted glass. On: more of what's behind SPIKE shows through.")
+                } else {
+                    Toggle("Transparent background", isOn: Binding(get: { state.appearance.isTransparent }, set: { value in
+                        if value != state.appearance.isTransparent { state.settingsActions.toggleTransparency() }
+                    }))
+                    .toggleStyle(DeepSwitchStyle()).disabled(appearance.isGlass)
+                }
                 if state.appearance.isTransparent && !appearance.isGlass {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("Плотность фона").foregroundStyle(appearance.secondary)
+                            Text("Background opacity").foregroundStyle(appearance.secondary)
                             Spacer()
                             Text("\(Int((state.appearance.opacity * 100).rounded()))%")
                                 .monospacedDigit().foregroundStyle(appearance.secondary)
                         }
                         Slider(value: Binding(get: { state.appearance.opacity }, set: { value in
                             state.settingsActions.changeOpacity(value)
-                        }), in: 0...1).accessibilityLabel("Плотность фона")
+                        }), in: 0...1).accessibilityLabel("Background opacity")
                     }
                 }
                 if state.appearance.isGlass && !appearance.isGlass {
-                    Text("Сейчас обычный фон: настройки доступности или версия macOS.")
+                    Text("Showing a solid background because of Accessibility settings or the macOS version.")
                         .font(.system(size: 11)).foregroundStyle(appearance.secondary)
                 }
             }
         } right: {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("Цвет SPIKE")
+                    Text("SPIKE color")
                     HStack(spacing: 8) {
                         Button(action: state.settingsActions.chooseColor) {
                             HStack(spacing: 10) {
@@ -134,21 +155,36 @@ private struct DeepAppearanceSettings: View {
                             .frame(height: 28).padding(.horizontal, 2)
                         }
                         .buttonStyle(DeepControlStyle())
-                        .disabled(appearance.isGlass || state.appearance.usesSystemColors)
-                        .accessibilityLabel("Цвет SPIKE: \(hexColor)")
+                        .disabled(state.appearance.usesSystemColors)
+                        .accessibilityLabel("SPIKE color: \(hexColor)")
                         Spacer(minLength: 0)
-                        DeepResetButton(title: "Вернуть чёрный цвет", action: state.settingsActions.resetColor)
-                            .disabled(state.appearance == state.appearance.resettingColor())
+                        if showsGlass {
+                            DeepResetButton(title: "Reset glass") {
+                                state.settingsActions.changeGlass(.standard)
+                            }
+                            .disabled(glass == .standard)
+                        } else {
+                            DeepResetButton(title: "Reset to black", action: state.settingsActions.resetColor)
+                                .disabled(state.appearance == state.appearance.resettingColor())
+                        }
                     }
                 }
+                if showsGlass {
+                    VStack(alignment: .leading, spacing: 6) {
+                        glassSlider("Tint", value: glassBinding(\.tint), range: 0...1)
+                            .help("How strongly the glass is tinted with the SPIKE color.")
+                        glassSlider("Depth", value: glassBinding(\.depth), range: 0...SurfaceGlassSettings.maxDepth)
+                            .help("A window-colored veil over the glass keeps text readable on any wallpaper.")
+                    }
+                } else {
                 HStack(spacing: 8) {
                     Button(action: state.settingsActions.toggleSystemColors) {
-                        Text("Системные").frame(maxWidth: .infinity).frame(height: 28)
+                        Text("System").frame(maxWidth: .infinity).frame(height: 28)
                     }
                     .buttonStyle(DeepControlStyle(selected: state.appearance.usesSystemColors, filled: true))
-                    .accessibilityLabel("Использовать системные цвета")
+                    .accessibilityLabel("Use system colors")
                     .accessibilityAddTraits(state.appearance.usesSystemColors ? .isSelected : [])
-                    .help("Цвета macOS: повторное нажатие возвращает ручную палитру.")
+                    .help("macOS colors. Click again to return to your own palette.")
                     Button(action: state.settingsActions.toggleRainbow) {
                         Text("Rainbow").frame(maxWidth: .infinity).frame(height: 28)
                     }
@@ -158,16 +194,23 @@ private struct DeepAppearanceSettings: View {
                         && !state.appearance.usesSystemColors ? .isSelected : [])
                 }
                 .disabled(appearance.isGlass)
-                if state.appearance.usesSystemColors && !appearance.hasSystemPalette {
-                    Text("Системная палитра пока недоступна.")
-                        .font(.system(size: 11)).foregroundStyle(appearance.secondary)
                 }
-                if appearance.isGlass {
-                    Text("Цвет и прозрачность сохраняются для обычного фона.")
+                if state.appearance.usesSystemColors && !appearance.hasSystemPalette {
+                    Text("The system palette isn't available yet.")
                         .font(.system(size: 11)).foregroundStyle(appearance.secondary)
                 }
             }
         }
+    }
+
+    private func glassSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 8) {
+            Text(title).foregroundStyle(appearance.secondary).frame(width: 62, alignment: .leading)
+            Slider(value: value, in: range).accessibilityLabel(title)
+            Text("\(Int((value.wrappedValue * 100).rounded()))%")
+                .monospacedDigit().foregroundStyle(appearance.secondary).frame(width: 36, alignment: .trailing)
+        }
+        .frame(height: 22)
     }
 }
 
@@ -179,39 +222,39 @@ private struct DeepIdentitySettings: View {
     var body: some View {
         DeepColumns {
             VStack(alignment: .leading, spacing: 7) {
-                Text("Личная картинка")
+                Text("Your image")
                 HStack(spacing: 8) {
                     Button { identity.chooseImage() } label: {
-                        Text(identity.isLoading ? "Загружаю…" : "Сменить картинку…")
+                        Text(identity.isLoading ? "Loading…" : "Change image…")
                             .padding(.horizontal, 10).frame(height: 28)
                     }
                         .buttonStyle(DeepControlStyle(filled: true))
                     Spacer(minLength: 0)
-                    DeepResetButton(title: "Вернуть логотип") { identity.restoreLogo() }
+                    DeepResetButton(title: "Restore logo") { identity.restoreLogo() }
                 }
                 .disabled(identity.isLoading)
                 Text("PNG · JPEG · GIF").foregroundStyle(appearance.secondary).font(.system(size: 11))
             }
         } right: {
             VStack(alignment: .leading, spacing: 7) {
-                Text("Эффект картинки")
-                DeepSegments(title: "Эффект картинки",
+                Text("Image effect")
+                DeepSegments(title: "Image effect",
                     selection: Binding(get: { identity.effect }, set: { identity.selectEffect($0) }),
                     options: IdentityEffect.allCases.map { ($0, $0.title) })
                     .help(identity.effect.detail)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Сила эффекта")
+                        Text("Effect strength")
                         Spacer()
                         Text("\(Int((identity.effectStrength * 100).rounded()))%")
                             .monospacedDigit().foregroundStyle(appearance.secondary)
                     }
                     .font(.system(size: 11))
                     Slider(value: Binding(get: { identity.effectStrength }, set: { identity.setEffectStrength($0) }), in: 0...1)
-                        .accessibilityLabel("Сила эффекта картинки")
+                        .accessibilityLabel("Image effect strength")
                 }
                 if reduceMotion {
-                    Text("Движение уменьшено в настройках macOS.")
+                    Text("Reduce Motion is on in macOS settings.")
                         .font(.system(size: 11)).foregroundStyle(appearance.secondary)
                 }
             }
@@ -228,14 +271,14 @@ private struct DeepVisualSettings: View {
     var body: some View {
         DeepColumns {
             VStack(alignment: .leading, spacing: 12) {
-                Toggle("Аудиореактивный визуал", isOn: Binding(get: { controller.enabled }, set: { value in
+                Toggle("Audio-reactive visual", isOn: Binding(get: { controller.enabled }, set: { value in
                     if value != controller.enabled { controller.toggle() }
                 }))
                 .toggleStyle(DeepSwitchStyle())
                 if reduceMotion {
-                    status("Движение уменьшено в настройках macOS.")
+                    status("Reduce Motion is on in macOS settings.")
                 } else if !showsMedia {
-                    status("Переключись на Now Playing для предпросмотра.")
+                    status("Switch to Now Playing to preview.")
                 } else if let diagnostic = controller.diagnostic {
                     status(diagnostic)
                 }
@@ -243,12 +286,12 @@ private struct DeepVisualSettings: View {
         } right: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Text("Интенсивность")
+                    Text("Intensity")
                     Spacer()
                     Text("\(Int((controller.strength * 100).rounded()))%")
                         .monospacedDigit().foregroundStyle(appearance.secondary)
                 }
-                Slider(value: $controller.strength, in: 0...1).accessibilityLabel("Интенсивность визуала")
+                Slider(value: $controller.strength, in: 0...1).accessibilityLabel("Visual intensity")
             }
         }
     }

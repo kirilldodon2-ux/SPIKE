@@ -18,19 +18,35 @@ struct SurfaceMaterialView: View {
                     // Put the native top rim outside the visible screen, not across it.
                     // Extending upward keeps the bottom edge and its radii in place.
                     let extensionHeight: CGFloat = attachedToScreenTop ? 12 : 0
+                    let settings = appearance.glass
                     Color.clear
                         .frame(width: geometry.size.width,
                                height: geometry.size.height + extensionHeight)
-                        .glassEffect(.regular, in: shape)
+                        .glassEffect(glass(settings), in: shape)
+                        // Window-coloured veil: darker in Dark Mode, lighter in Light Mode,
+                        // so the adaptive ink keeps its contrast on busy wallpapers.
+                        .overlay {
+                            if settings.effectiveVeil > 0 {
+                                shape.fill(Color(nsColor: .windowBackgroundColor).opacity(settings.effectiveVeil))
+                            }
+                        }
                         .offset(y: -extensionHeight)
                 }
             } else {
                 appearance.background
             }
         }
+        // Controls follow the active look; the glass itself follows SurfacePanel's active appearance.
+        .environment(\.controlActiveState, .key)
         // The background is the surface's collision plate. Marking it non-hit-testable let the
         // window server pass clicks in empty gaps through to the window underneath, for every
         // material. It sits behind all controls, so it only absorbs clicks nothing else takes.
         .accessibilityHidden(true)
+    }
+
+    @available(macOS 26.0, *)
+    private func glass(_ settings: SurfaceGlassSettings) -> Glass {
+        let base: Glass = settings.isClear ? .clear : .regular
+        return settings.tint > 0 ? base.tint(appearance.tintColor.opacity(settings.tint)) : base
     }
 }

@@ -134,10 +134,10 @@ struct AmbientMediaSnapshot {
     var independentReadAt: TimeInterval? = nil
 
     static let idle = AmbientMediaSnapshot(state: .idle, title: "Shh…",
-                                           subtitle: "Ничего не играет",
+                                           subtitle: "Nothing playing",
                                            sourceName: nil, artwork: nil)
-    static let unavailable = AmbientMediaSnapshot(state: .unavailable, title: "Музыка",
-                                                  subtitle: "Не удалось получить текущий трек",
+    static let unavailable = AmbientMediaSnapshot(state: .unavailable, title: "Music",
+                                                  subtitle: "Couldn't get the current track",
                                                   sourceName: nil, artwork: nil)
 }
 
@@ -270,7 +270,7 @@ struct MediaLaunchTarget: Identifiable {
             guard intent.withLock({ $0 == token }), let self else { return }
             intent.withLock { $0 = nil }
             guard let updated else {
-                self.sourceOpenDiagnostic = "Не удалось перемотать трек"
+                self.sourceOpenDiagnostic = "Couldn't seek the track"
                 return
             }
             self.sourceOpenDiagnostic = nil
@@ -400,7 +400,7 @@ struct MediaLaunchTarget: Identifiable {
         sourceOpenDiagnostic = nil
         guard let id = snapshot.sourceBundleIdentifier,
               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            sourceOpenDiagnostic = "Не удалось найти приложение-источник"
+            sourceOpenDiagnostic = "Couldn't find the source app"
             return
         }
         // Open the owning app, never an inferred web URL or a different audio process.
@@ -410,7 +410,7 @@ struct MediaLaunchTarget: Identifiable {
         configuration.createsNewApplicationInstance = false
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] _, error in
             guard let error else { return }
-            let message = "Не удалось открыть источник: \(error.localizedDescription)"
+            let message = "Couldn't open the source: \(error.localizedDescription)"
             Task { @MainActor in self?.sourceOpenDiagnostic = message }
         }
     }
@@ -455,14 +455,14 @@ struct CollapsedMediaWing: View {
         .frame(width: SurfaceLayout.miniTileSize, height: SurfaceLayout.miniTileSize)
         .frame(width: wingWidth, height: 32)
         .accessibilityLabel(controller.snapshot.state == .unavailable
-                            ? "Текущий трек недоступен"
+                            ? "Current track unavailable"
                             : controller.snapshot.state == .idle
-                            ? "Ничего не играет"
+                            ? "Nothing playing"
                             : controller.snapshot.state == .audioActive
-                            ? "Активный аудиовыход: \(controller.snapshot.sourceName ?? "источник неизвестен")"
+                            ? "Active audio output: \(controller.snapshot.sourceName ?? "unknown source")"
                             : controller.snapshot.state == .audioIdle
-                            ? "Нет активных аудиопотоков"
-                            : "Сейчас играет: \(controller.snapshot.title)")
+                            ? "No active audio streams"
+                            : "Now playing: \(controller.snapshot.title)")
     }
 }
 
@@ -568,7 +568,7 @@ private struct AmbientMediaView: View {
             VStack(spacing: 2) {
                 MusicFavoriteDiagnostic(controller: controller.musicFavorites)
                 if let message = controller.sourceOpenDiagnostic ?? (controller.mediaDiagnostic == nil
-                    ? nil : "Данные плеера недоступны · можно перезапустить через меню") {
+                    ? nil : "Player data unavailable · restart it from Settings → More") {
                     Text(message).font(.system(size: 9)).foregroundStyle(appearance.secondary).surfaceInkLegibility()
                 }
             }
@@ -593,7 +593,7 @@ private struct AmbientMediaView: View {
                                     .resizable()
                                     .interpolation(.high)
                                     .frame(width: 18, height: 18)
-                                Text("Открыть \(target.name)")
+                                Text("Open \(target.name)")
                             }
                             .font(.system(size: 11, weight: .medium))
                             .padding(.horizontal, 11)
@@ -620,7 +620,7 @@ private struct AmbientMediaView: View {
                                 Image(systemName: "backward.fill").frame(width: 28, height: 28)
                             }
                                 .disabled(!controller.snapshot.canSkip)
-                                .help("Предыдущий трек")
+                                .help("Previous track")
                             Button(action: controller.togglePlayback) {
                                 Image(systemName: controller.snapshot.state == .playing
                                       ? "pause.fill" : "play.fill")
@@ -632,7 +632,7 @@ private struct AmbientMediaView: View {
                                 Image(systemName: "forward.fill").frame(width: 28, height: 28)
                             }
                                 .disabled(!controller.snapshot.canSkip)
-                                .help("Следующий трек")
+                                .help("Next track")
                         }
                         .disabled(!controller.hasTransport)
                         if let target = controller.musicFavoriteTarget {
@@ -701,10 +701,10 @@ private struct AmbientMediaView: View {
         if controller.canOpenSource {
             Button(action: controller.openSource, label: content)
                 .buttonStyle(.plain)
-                .help("Открыть \(controller.snapshot.sourceName ?? "источник")")
-                .accessibilityLabel("Открыть \(controller.snapshot.sourceName ?? "источник"): \(controller.snapshot.title)\(controller.snapshot.subtitle.map { ", " + $0 } ?? "")")
+                .help("Open \(controller.snapshot.sourceName ?? "source")")
+                .accessibilityLabel("Open \(controller.snapshot.sourceName ?? "source"): \(controller.snapshot.title)\(controller.snapshot.subtitle.map { ", " + $0 } ?? "")")
                 .accessibilityHint(controller.snapshot.metadataIsRetained
-                    ? "Последние данные плеера; текущий системный источник меняется" : "")
+                    ? "Last known player data; the system source is changing" : "")
         } else { content() }
     }
 }

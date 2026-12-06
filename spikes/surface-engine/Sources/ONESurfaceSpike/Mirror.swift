@@ -12,10 +12,10 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
         var message: String? {
             switch self {
             case .idle, .ready: nil
-            case .requesting: "Запрашиваю доступ к камере…"
-            case .starting: "Открываю камеру…"
-            case .denied: "Доступ к камере выключен в System Settings"
-            case .unavailable: "Камера недоступна"
+            case .requesting: "Requesting camera access…"
+            case .starting: "Opening camera…"
+            case .denied: "Camera access is off in System Settings"
+            case .unavailable: "Camera unavailable"
             }
         }
     }
@@ -73,8 +73,8 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
                 guard let self, self.recordingRequestID == id else { return }
                 switch result {
                 case .saved(let url):
-                    self.lastCaptureMessage = "Видео сохранено в \(url.deletingLastPathComponent().lastPathComponent)"
-                case .cancelled: self.lastCaptureMessage = "Запись отменена"
+                    self.lastCaptureMessage = "Video saved to \(url.deletingLastPathComponent().lastPathComponent)"
+                case .cancelled: self.lastCaptureMessage = "Recording cancelled"
                 case .failed(let message): self.lastCaptureMessage = message
                 }
                 self.endRecordingState()
@@ -86,7 +86,7 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
                 self.isCapturing = false
                 switch result {
                 case .success(let url):
-                    self.lastCaptureMessage = "Сохранено в \(url.deletingLastPathComponent().lastPathComponent)"
+                    self.lastCaptureMessage = "Saved to \(url.deletingLastPathComponent().lastPathComponent)"
                     self.captureGeneration += 1
                     self.shutterFlash = true
                     let generation = self.captureGeneration
@@ -160,7 +160,7 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
         guard isActive, status == .ready, !isCapturing, recordingState == .idle else { return }
         recordingState = .preparing
         shutterFlash = false
-        lastCaptureMessage = "Готовлю запись…"
+        lastCaptureMessage = "Preparing recording…"
         let id = UUID()
         recordingRequestID = id
         workerRecordingRequested = false
@@ -174,7 +174,7 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
             guard let self, self.isActive, self.recordingRequestID == id,
                   self.recordingState == .preparing else { return }
             guard granted else {
-                self.lastCaptureMessage = "Для видео со звуком нужен доступ к микрофону в настройках macOS"
+                self.lastCaptureMessage = "Video with sound needs microphone access in macOS settings"
                 self.endRecordingState()
                 return
             }
@@ -187,11 +187,11 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
         guard recordingState == .preparing || recordingState == .recording else { return }
         if !workerRecordingRequested {
             recordingRequestID = UUID() // An unanswered microphone prompt cannot start later.
-            lastCaptureMessage = "Запись отменена"
+            lastCaptureMessage = "Recording cancelled"
             endRecordingState()
         } else {
             recordingState = .saving
-            lastCaptureMessage = "Сохраняю видео…"
+            lastCaptureMessage = "Saving video…"
             worker.stopRecording()
         }
     }
@@ -221,8 +221,8 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = saveFolder
-        panel.prompt = "Выбрать"
-        panel.message = "Папка для снимков и видео Mirror"
+        panel.prompt = "Choose"
+        panel.message = "Folder for Mirror photos and videos"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         saveFolder = url
         UserDefaults.standard.set(url.path, forKey: mirrorFolderDefaultsKey)
@@ -311,20 +311,20 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
     func startRecording(id: UUID, aspect: CGFloat, folder: URL) {
         queue.async { [self] in
             guard session.isRunning, movie == nil, !finalizingMovie, let buffer = latestBuffer else {
-                onRecordingResult?(id, .failed("Камера ещё не готова к записи"))
+                onRecordingResult?(id, .failed("The camera isn't ready to record yet"))
                 return
             }
             do {
                 guard let device = AVCaptureDevice.default(for: .audio) else {
                     throw NSError(domain: "SPIKE.Mirror", code: 2,
-                        userInfo: [NSLocalizedDescriptionKey: "Микрофон недоступен"])
+                        userInfo: [NSLocalizedDescriptionKey: "Microphone unavailable"])
                 }
                 let input = try AVCaptureDeviceInput(device: device)
                 session.beginConfiguration()
                 guard session.canAddInput(input), session.canAddOutput(audioOutput) else {
                     session.commitConfiguration()
                     throw NSError(domain: "SPIKE.Mirror", code: 3,
-                        userInfo: [NSLocalizedDescriptionKey: "Не удалось подключить микрофон"])
+                        userInfo: [NSLocalizedDescriptionKey: "Couldn't connect the microphone"])
                 }
                 session.addInput(input)
                 audioInput = input
@@ -333,20 +333,20 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
                 session.commitConfiguration()
                 guard let settings = audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mov) else {
                     throw NSError(domain: "SPIKE.Mirror", code: 4,
-                        userInfo: [NSLocalizedDescriptionKey: "Не удалось настроить звук видео"])
+                        userInfo: [NSLocalizedDescriptionKey: "Couldn't set up video audio"])
                 }
                 movie = try MirrorMovieWriter(id: id, source: buffer, aspect: aspect,
                                              folder: folder, audioSettings: settings)
                 recordingAnnounced = false
                 let timeout = DispatchWorkItem { [weak self] in
                     guard let self, self.movie?.id == id, !self.recordingAnnounced else { return }
-                    self.failRecording("Камера или микрофон не передают данные. Запись не началась")
+                    self.failRecording("The camera or microphone isn't sending data. Recording didn't start")
                 }
                 recordingTimeout = timeout
                 queue.asyncAfter(deadline: .now() + 3, execute: timeout)
             } catch {
                 removeMicrophone()
-                onRecordingResult?(id, .failed("Не удалось начать запись: \(error.localizedDescription)"))
+                onRecordingResult?(id, .failed("Couldn't start recording: \(error.localizedDescription)"))
             }
         }
     }
@@ -391,7 +391,7 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
     func capture(aspect: CGFloat, folder: URL) {
         queue.async { [self] in
             guard session.isRunning, let buffer = latestBuffer else {
-                onCaptureResult?(.failure("Кадр ещё не готов"))
+                onCaptureResult?(.failure("The frame isn't ready yet"))
                 return
             }
             do {
@@ -399,7 +399,7 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
                 let url = try Self.writeUnique(data: data, to: folder)
                 onCaptureResult?(.success(url))
             } catch {
-                onCaptureResult?(.failure("Не удалось сохранить селфи: \(error.localizedDescription)"))
+                onCaptureResult?(.failure("Couldn't save the selfie: \(error.localizedDescription)"))
             }
         }
     }
@@ -459,7 +459,7 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
                 recordingTimeout = nil
                 onRecordingStarted?(movie.id)
             }
-        } catch { failRecording("Запись прервалась: \(error.localizedDescription)") }
+        } catch { failRecording("Recording stopped: \(error.localizedDescription)") }
     }
 
     fileprivate static func jpegData(from buffer: CVPixelBuffer, aspect: CGFloat) throws -> Data {
@@ -467,7 +467,7 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
         let cropped = MirrorMovieWriter.mirroredCrop(buffer, aspect: aspect)
         guard let data = context.jpegRepresentation(of: cropped, colorSpace: CGColorSpaceCreateDeviceRGB(), options: [:]) else {
             throw NSError(domain: "ONE.Mirror", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "JPEG-кодирование не удалось"])
+                          userInfo: [NSLocalizedDescriptionKey: "JPEG encoding failed"])
         }
         return data
     }
@@ -578,14 +578,14 @@ private struct MirrorPressTarget: View {
                 default: break
                 }
             })
-        .accessibilityLabel(controller.recordingState == .idle ? "Сделать селфи" : "Остановить запись видео")
-        .accessibilityAction(named: "Записать видео со звуком") {
+        .accessibilityLabel(controller.recordingState == .idle ? "Take a selfie" : "Stop video recording")
+        .accessibilityAction(named: "Record video with sound") {
             guard enabled else { return }
             controller.startRecording(previewAspect: aspect)
         }
         .help(controller.recordingState == .idle
-            ? "Нажмите для селфи · удерживайте для видео со звуком"
-            : "Нажмите, чтобы остановить и сохранить видео")
+            ? "Click for a selfie · hold for video with sound"
+            : "Click to stop and save the video")
         .disabled(!enabled)
     }
 }

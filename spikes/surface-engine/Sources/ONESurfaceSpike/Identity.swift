@@ -27,7 +27,7 @@ enum IdentityImages {
     static func load(_ url: URL) throws -> (Data, IdentityAsset) {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true, let size = values.fileSize, size <= maximumBytes else {
-            throw IdentityError("Выберите PNG, JPEG или GIF до 16 МБ.")
+            throw IdentityError("Choose a PNG, JPEG or GIF up to 16 MB.")
         }
         let data = try Data(contentsOf: url)
         guard data.count <= maximumBytes,
@@ -35,10 +35,10 @@ enum IdentityImages {
                 [kCGImageSourceShouldCache: false] as CFDictionary),
               let type = CGImageSourceGetType(source),
               [UTType.png.identifier, UTType.jpeg.identifier, UTType.gif.identifier].contains(type as String)
-        else { throw IdentityError("Не удалось прочитать картинку. Поддерживаются PNG, JPEG и GIF.") }
+        else { throw IdentityError("Couldn't read the image. PNG, JPEG and GIF are supported.") }
         let count = CGImageSourceGetCount(source)
         guard count > 0, count <= maximumFrames else {
-            throw IdentityError("В GIF должно быть не больше 240 кадров. Выберите более короткую анимацию.")
+            throw IdentityError("A GIF can have at most 240 frames. Choose a shorter animation.")
         }
         var frames: [CGImage] = []
         var ends: [TimeInterval] = []
@@ -49,7 +49,7 @@ enum IdentityImages {
                   let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
                   width.intValue > 0, height.intValue > 0,
                   width.intValue <= 4096, height.intValue <= 4096 else {
-                throw IdentityError("Картинка слишком большая: максимум 4096 × 4096 пикселей.")
+                throw IdentityError("The image is too large: 4096 × 4096 pixels at most.")
             }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -58,7 +58,7 @@ enum IdentityImages {
                 kCGImageSourceShouldCacheImmediately: true
             ]
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else {
-                throw IdentityError("Не удалось загрузить кадр картинки. Попробуйте другой файл.")
+                throw IdentityError("Couldn't load an image frame. Try another file.")
             }
             let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any]
             let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? NSNumber)?.doubleValue
@@ -121,8 +121,8 @@ enum IdentityImages {
         panel.allowedContentTypes = [.png, .jpeg, .gif]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.prompt = "Выбрать"
-        panel.message = "Ваша картинка или GIF для правого крыла SPIKE"
+        panel.prompt = "Choose"
+        panel.message = "Your image or GIF for SPIKE's right wing"
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let source = panel.url else { return }
         isLoading = true
@@ -166,7 +166,7 @@ enum IdentityImages {
 
     private func showError(_ error: Error) {
         let alert = NSAlert()
-        alert.messageText = "Не удалось сменить картинку SPIKE"
+        alert.messageText = "Couldn't change the SPIKE image"
         alert.informativeText = error.localizedDescription
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()

@@ -63,7 +63,7 @@ struct MusicFavoriteState {
         case let .confirmed(id, value):
             guard !id.isEmpty, !operation.saving || value else {
                 saved = nil; trackID = nil
-                diagnostic = "Music не подтвердил сохранение трека"
+                diagnostic = "Music didn't confirm saving the track"
                 return
             }
             trackID = id; saved = value
@@ -103,20 +103,20 @@ private enum MusicFavoriteWorker {
 
     static func perform(_ operation: MusicFavoriteOperation) -> MusicFavoriteReply {
         guard NSRunningApplication(processIdentifier: operation.target.processID)?.bundleIdentifier == "com.apple.Music"
-        else { return .failed("Music сейчас недоступен") }
+        else { return .failed("Music isn't available right now") }
         let address = NSAppleEventDescriptor(processIdentifier: operation.target.processID)
         let permission = AEDeterminePermissionToAutomateTarget(address.aeDesc,
             AEEventClass(typeWildCard), AEEventID(typeWildCard), operation.saving)
         if permission == errAEEventWouldRequireUserConsent { return .needsPermission }
         guard permission == noErr else {
             return .failed(permission == errAEEventNotPermitted
-                ? "Разрешите SPIKE управлять Music в настройках macOS → Автоматизация"
-                : "Music сейчас недоступен")
+                ? "Allow SPIKE to control Music in macOS Settings → Automation"
+                : "Music isn't available right now")
         }
         do {
             let track = try get(property(code("pTrk")), address: address)
             guard track.descriptorType == typeObjectSpecifier else {
-                throw Failure(message: "Этот источник Music не поддерживает избранное")
+                throw Failure(message: "This Music source doesn't support favorites")
             }
             let id = try get(property(code("pPIS"), of: track), address: address).stringValue ?? ""
             let title = try get(property(code("pnam"), of: track), address: address).stringValue ?? ""
@@ -124,7 +124,7 @@ private enum MusicFavoriteWorker {
             guard !id.isEmpty, title.trimmingCharacters(in: .whitespacesAndNewlines) == operation.target.title,
                   operation.target.artist.isEmpty || artist.trimmingCharacters(in: .whitespacesAndNewlines) == operation.target.artist,
                   operation.expectedID == nil || operation.expectedID == id else {
-                throw Failure(message: "Трек сменился — откройте SPIKE снова")
+                throw Failure(message: "The track changed. Open SPIKE again")
             }
             let favorite = try property(code("pLov"), of: track)
             var saved = try boolean(get(favorite, address: address))
@@ -133,7 +133,7 @@ private enum MusicFavoriteWorker {
                 // track object, never the dynamic 'current track' as write target.
                 let current = try get(property(code("pTrk")), address: address)
                 let currentID = try get(property(code("pPIS"), of: current), address: address).stringValue
-                guard currentID == id else { throw Failure(message: "Трек сменился — попробуйте снова") }
+                guard currentID == id else { throw Failure(message: "The track changed. Try again") }
                 _ = try send(kAESetData, direct: favorite, value: .init(boolean: true), address: address)
                 saved = try boolean(get(favorite, address: address))
             }
@@ -141,8 +141,8 @@ private enum MusicFavoriteWorker {
         } catch let error as Failure { return .failed(error.message) }
         catch {
             return .failed((error as NSError).code == errAETimeout
-                ? "Music не ответил вовремя — попробуйте снова"
-                : "Не удалось получить или сохранить избранное в Music")
+                ? "Music didn't respond in time. Try again"
+                : "Couldn't read or save the Music favorite")
         }
     }
 
@@ -157,7 +157,7 @@ private enum MusicFavoriteWorker {
         record.setDescriptor(.init(typeCode: id), forKeyword: AEKeyword(keyAEKeyData))
         record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
         guard let result = record.coerce(toDescriptorType: typeObjectSpecifier) else {
-            throw Failure(message: "Не удалось обратиться к треку Music")
+            throw Failure(message: "Couldn't reach the Music track")
         }
         return result
     }
@@ -168,7 +168,7 @@ private enum MusicFavoriteWorker {
 
     private static func boolean(_ descriptor: NSAppleEventDescriptor) throws -> Bool {
         guard let result = descriptor.coerce(toDescriptorType: typeBoolean) else {
-            throw Failure(message: "Этот трек Music не поддерживает избранное")
+            throw Failure(message: "This Music track doesn't support favorites")
         }
         return result.booleanValue
     }
@@ -213,7 +213,7 @@ struct MusicFavoriteButton: View {
                     .foregroundStyle(appearance.primary)
                     .surfaceInkLegibility()
                     .frame(width: 28, height: 28)
-                    .accessibilityLabel("В избранном Apple Music")
+                    .accessibilityLabel("In Apple Music favorites")
             } else {
                 Button(action: controller.save) {
                     Image(systemName: "star")
@@ -221,13 +221,13 @@ struct MusicFavoriteButton: View {
                 }
                 .buttonStyle(SurfaceButtonStyle())
                 .disabled(controller.state.busy || !active)
-                .accessibilityLabel("Добавить в избранное Apple Music")
+                .accessibilityLabel("Add to Apple Music favorites")
             }
         }
         .font(.system(size: 13, weight: .medium))
         .help(controller.state.diagnostic ?? (controller.state.saved == true
-            ? "В избранном Apple Music" : "Добавить в избранное Apple Music"))
-        .accessibilityValue(controller.state.busy ? "Проверяю Music" : controller.state.diagnostic ?? "")
+            ? "In Apple Music favorites" : "Add to Apple Music favorites"))
+        .accessibilityValue(controller.state.busy ? "Checking Music" : controller.state.diagnostic ?? "")
         .onAppear { controller.present(target, active: active) }
         .onChange(of: target) { _, value in controller.present(value, active: active) }
         .onChange(of: active) { _, value in controller.present(target, active: value) }

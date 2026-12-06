@@ -61,15 +61,16 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.one.surface-spike</string>
 <key>CFBundleName</key><string>ONE Surface Spike</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>LSUIElement</key><true/>
 <key>LSMultipleInstancesProhibited</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>NSCameraUsageDescription</key><string>SPIKE показывает камеру в Mirror. Снимки и видео сохраняются локально только по вашему нажатию или удержанию.</string>
-<key>NSMicrophoneUsageDescription</key><string>SPIKE записывает микрофон только в видео Mirror, начатом вашим удержанием. Видео со звуком сохраняется локально в выбранную папку.</string>
-<key>NSAudioCaptureUsageDescription</key><string>SPIKE анализирует общий выходной звук Mac для визуала в раскрытом Now Playing. Визуал можно выключить в настройках. Аудиосэмплы остаются в памяти, не сохраняются в файлы и не отправляются.</string>
-<key>NSAppleEventsUsageDescription</key><string>SPIKE читает текущий трек и состояние Spotify и Music, чтобы музыка сохраняла приоритет над другими источниками, и управляет выбранным плеером по нажатию кнопок. Избранное Music меняется только по нажатию звёздочки.</string>
+<key>NSCameraUsageDescription</key><string>SPIKE shows your camera in Mirror. Photos and videos are saved locally, only when you click or hold.</string>
+<key>NSMicrophoneUsageDescription</key><string>SPIKE records the microphone only in a Mirror video you start by holding. The video is saved locally to the folder you chose.</string>
+<key>NSAudioCaptureUsageDescription</key><string>SPIKE analyzes your Mac's audio output to drive the visual in expanded Now Playing. You can turn the visual off in Settings. Audio samples stay in memory and are never saved or sent anywhere.</string>
+<key>NSAppleEventsUsageDescription</key><string>SPIKE reads the current track and state of Spotify and Music so music keeps priority over other sources, and controls the player when you press its buttons. Music favorites change only when you click the star.</string>
 </dict></plist>
 PLIST
 for key in CFBundleIconFile CFBundleIconName; do
@@ -90,5 +91,5 @@ if [[ "$configuration" == release ]]; then
     exit 0
 fi
 print "Готово: $bundle"
-print "Если ONE уже работает, выйдите через правый клик по поверхности → Выйти из ONE Spike."
+print "Если ONE уже работает, выйдите: правый клик по поверхности → More… → Quit SPIKE."
 print "Затем откройте Запустить ONE.command в корне проекта."

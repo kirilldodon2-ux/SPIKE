@@ -103,7 +103,7 @@ import CoreServices
             do {
                 try MusicPlayerEvents.send(command, player: player, pid: pid, expectedTrackID: id)
             } catch {
-                Task { @MainActor [weak self] in self?.onDiagnostic?("Плеер не принял команду — попробуйте снова") }
+                Task { @MainActor [weak self] in self?.onDiagnostic?("The player didn't accept the command. Try again") }
             }
         }
     }
@@ -165,8 +165,8 @@ enum MusicPlayerEvents {
                 cache?.entries[player] = nil
                 let error = error as NSError
                 result.diagnostic = error.code == errAEEventNotPermitted || error.code == errAEEventWouldRequireUserConsent
-                    ? "Для независимого приоритета музыки: ПКМ → Разрешить Spotify и Music…"
-                    : "Не удалось обновить \(player.name); используются системные данные"
+                    ? "For music priority: Settings → More → Allow Spotify and Music…"
+                    : "Couldn't refresh \(player.name); using system data"
             }
         }
         return result

@@ -78,7 +78,7 @@ import CoreAudio
                     guard let id = app.bundleIdentifier, let bundle = source.bundleID else { return false }
                     return app.activationPolicy == .regular && (id == bundle || bundle.hasPrefix(id + "."))
                 }.max { ($0.bundleIdentifier?.count ?? 0) < ($1.bundleIdentifier?.count ?? 0) }
-            sources.insert(app?.localizedName ?? source.bundleID ?? "Неизвестный источник")
+            sources.insert(app?.localizedName ?? source.bundleID ?? "Unknown source")
             if let id = app?.bundleIdentifier ?? source.bundleID { bundleIDs.insert(id) }
         }
         var next = Self.snapshot(sources: sources.sorted(), failed: reading.failed)
@@ -112,13 +112,13 @@ import CoreAudio
     static func snapshot(sources: [String], failed: Bool) -> AmbientMediaSnapshot {
         if !sources.isEmpty {
             return AmbientMediaSnapshot(state: .audioActive,
-                title: sources.count == 1 ? "Аудиовыход активен" : "Несколько источников",
-                subtitle: "Название трека недоступно",
+                title: sources.count == 1 ? "Audio output active" : "Multiple sources",
+                subtitle: "Track title unavailable",
                 sourceName: sources.joined(separator: " · "), artwork: nil)
         }
         if failed { return .unavailable }
-        return AmbientMediaSnapshot(state: .audioIdle, title: "Аудио не обнаружено",
-            subtitle: "Нет активных аудиопотоков", sourceName: nil, artwork: nil)
+        return AmbientMediaSnapshot(state: .audioIdle, title: "No audio detected",
+            subtitle: "No active audio streams", sourceName: nil, artwork: nil)
     }
 
     nonisolated private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

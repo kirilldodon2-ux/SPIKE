@@ -9,7 +9,7 @@ import Darwin
     @Published var barHeight: CGFloat = 32
     @Published var expandedContentWidth: CGFloat = SurfaceLayout.minimumExpandedWidth
     @Published var attachedToScreenTop = false
-    @Published var message = "Наведи курсор · проверь ощущение"
+    @Published var message = "Hover to try it"
     @Published var contentMode: SurfaceContentMode = .media
     // Compact tabs are the launch default; classic layout is a session override.
     @Published var usesSideTabs = true
@@ -121,11 +121,22 @@ struct SurfaceView: View {
     }
 }
 
+/// Invisible, off-screen panel that briefly takes key focus when settings close.
+@MainActor final class KeyDrainPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 @MainActor final class SurfacePanel: NSPanel {
     var settingsFocusEnabled = false
     var dismissSettings: (() -> Void)?
     override var canBecomeKey: Bool { settingsFocusEnabled }
     override var canBecomeMain: Bool { false }
+    /// Liquid Glass draws its clear, active look only in windows with active appearance. SPIKE is a
+    /// non-activating panel that is key only while settings are open, so the glass fell back to the
+    /// frosted inactive look whenever key moved elsewhere. This undocumented AppKit hook gives the panel
+    /// the active look without taking keyboard focus; if AppKit stops asking, the glass stays frosted.
+    @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
     override func cancelOperation(_ sender: Any?) {
         if settingsFocusEnabled { dismissSettings?() }
         else { super.cancelOperation(sender) }
@@ -139,11 +150,15 @@ struct SurfaceView: View {
     var hover: ((Bool) -> Void)?
     var appearanceChanged: (() -> Void)?
     var click: (() -> Void)?
+    /// Right click, two-finger tap or Control-click: opens settings directly.
+    var secondaryClick: (() -> Bool)?
     var drag: ((String, Bool) -> Void)?
     var headerHeight: CGFloat = 32
     var headerGapWidth: CGFloat?
     var sideTabHover: ((SurfaceContentMode?) -> Void)?
     override func rightMouseDown(with event: NSEvent) {
+        if secondaryClick?() == true { return }
+        // Fallback when the screen is too short for settings: Settings and Quit only.
         if let menu { NSMenu.popUpContextMenu(menu, with: event, for: self) }
     }
     private var tracking: NSTrackingArea?
@@ -200,6 +215,10 @@ struct SurfaceView: View {
         appearanceChanged?()
     }
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         let inHeader = isFlipped ? point.y <= headerHeight : point.y >= bounds.height - headerHeight
         // Expanded wing clicks (including mini images) belong to SwiftUI.
@@ -225,11 +244,11 @@ struct SurfaceView: View {
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { false }
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         // Diagnostic acknowledgement only. No URL access, copy, move or retention.
-        drag?("Drop получен · файл не сохранён", false)
+        drag?("Drop received · file not saved", false)
         return false
     }
     override func draggingEnded(_ sender: any NSDraggingInfo) {
-        drag?("Drag завершён · файлы не сохранены", false)
+        drag?("Drag finished · files not saved", false)
     }
 }
 
@@ -269,6 +288,7 @@ struct SurfaceView: View {
             toggleSystemColors: { [weak self] in self?.toggleSystemColors() },
             resetColor: { [weak self] in self?.restoreSurfaceColor() },
             changeOpacity: { [weak self] value in self?.changeSurfaceOpacity(value) },
+            changeGlass: { [weak self] value in self?.changeGlass(value) },
             additional: { [weak self] in self?.showAdditionalSettings() })
         // Below this level the system menu can intercept the notch hover/click.
         panel.level = .statusBar
@@ -289,6 +309,13 @@ struct SurfaceView: View {
         host.click = { [weak self] in
             guard let self else { return }
             self.toggleExpanded()
+        }
+        host.secondaryClick = { [weak self] in
+            guard let self else { return false }
+            if self.state.settingsOpen { self.closeSettings(); return true }
+            guard (self.geometry?.deepHeight(sideTabs: self.state.usesSideTabs) ?? 0) > 0 else { return false }
+            self.showSettings()
+            return true
         }
         host.drag = { [weak self] message, active in
             guard let self else { return }
@@ -444,47 +471,10 @@ struct SurfaceView: View {
             menu.addItem(item)
             return item
         }
-        _ = item("Открыть / свернуть", #selector(toggleExpanded))
-        _ = item("Настройки SPIKE…", #selector(showSettings))
-        let mode = item("Тест: поверхность без брови", #selector(toggleVirtual))
-        mode.state = virtual ? .on : .off
-        let tabs = item("Классические вкладки", #selector(toggleSideTabs))
-        tabs.state = state.usesSideTabs ? .off : .on
-        let media = item("Эксперимент: системные данные плеера", #selector(toggleSystemMedia))
-        media.state = state.ambientMedia.experimentalMediaEnabled ? .on : .off
-        let music = item("Приоритет музыки", #selector(toggleMusicPriority))
-        music.state = state.ambientMedia.musicPriorityEnabled ? .on : .off
-        if state.ambientMedia.musicPriorityEnabled {
-            _ = item("Разрешить Spotify и Music…", #selector(requestMusicPermissions))
-        }
-        let visual = item("Аудиореактивный визуал", #selector(toggleVisual))
-        visual.state = state.audioVisual.enabled ? .on : .off
-        _ = item("Настройки визуала…", #selector(showVisualSettings))
+        // Everything else lives in Settings and Settings → More; this menu is only the fallback.
+        _ = item("SPIKE Settings…", #selector(showSettings))
         menu.addItem(.separator())
-        _ = item("Сменить картинку…", #selector(chooseIdentityImage))
-        _ = item("Эффекты картинки…", #selector(showIdentitySettings))
-        _ = item("Вернуть логотип ONE", #selector(restoreIdentityLogo))
-        let glass = item("Liquid Glass · эксперимент", #selector(toggleGlass))
-        glass.state = state.appearance.isGlass ? .on : .off
-        _ = item("Цвет SPIKE…", #selector(showColorPicker))
-        let rainbow = item("Rainbow", #selector(toggleRainbow))
-        rainbow.state = state.appearance.isRainbow && !state.appearance.usesSystemColors ? .on : .off
-        let transparency = item("Прозрачный фон", #selector(toggleTransparency))
-        transparency.state = state.appearance.isTransparent ? .on : .off
-        _ = item("Вернуть чёрный цвет", #selector(restoreSurfaceColor))
-        menu.addItem(.separator())
-        _ = item("Папка для снимков и видео…", #selector(chooseSelfieFolder))
-        _ = item("Открыть папку Mirror", #selector(openSelfieFolder))
-        menu.addItem(.separator())
-        let auto = item("Экран: автоматически", #selector(selectScreen(_:)))
-        auto.state = selectedDisplay == nil ? .on : .off
-        for screen in NSScreen.screens {
-            let entry = item(screen.localizedName, #selector(selectScreen(_:)))
-            entry.representedObject = displayID(screen)
-            entry.state = selectedDisplay == displayID(screen) ? .on : .off
-        }
-        menu.addItem(.separator())
-        _ = item("Выйти из ONE Spike", #selector(quit))
+        _ = item("Quit SPIKE", #selector(quit))
         host.menu = menu
     }
     func menuWillOpen(_ menu: NSMenu) {
@@ -496,11 +486,11 @@ struct SurfaceView: View {
         let glass = menu.items.first { $0.action == #selector(toggleGlass) }
         glass?.state = state.appearance.isGlass ? .on : .off
         glass?.title = state.appearance.isGlass && !effectiveGlass
-            ? "Liquid Glass · временно обычный фон" : "Liquid Glass · эксперимент"
+            ? "Liquid Glass · solid for now" : "Liquid Glass"
         menu.items.first { $0.action == #selector(showColorPicker) }?.title = effectiveGlass
-            ? "Цвет обычного фона…" : "Цвет SPIKE…"
+            ? "Solid background color…" : "SPIKE color…"
         let imageItem = menu.items.first { $0.action == #selector(chooseIdentityImage) }
-        imageItem?.title = state.identity.isLoading ? "Загружаю картинку…" : "Сменить картинку…"
+        imageItem?.title = state.identity.isLoading ? "Loading image…" : "Change image…"
         imageItem?.isEnabled = !state.identity.isLoading
         menu.items.first { $0.action == #selector(restoreIdentityLogo) }?.isEnabled = !state.identity.isLoading
         menuOpen = true
@@ -567,12 +557,22 @@ struct SurfaceView: View {
             self.host.synchronizeHoverAfterReconfigure()
         }
     }
+    private lazy var keyDrain: NSPanel = {
+        let drain = KeyDrainPanel(contentRect: NSRect(x: -10_000, y: -10_000, width: 1, height: 1),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        drain.alphaValue = 0
+        drain.ignoresMouseEvents = true
+        drain.isReleasedWhenClosed = false
+        drain.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        return drain
+    }()
     private func endSettingsFocus() {
         panel.settingsFocusEnabled = false
-        // AppKit sends resignKey automatically on orderOut; never call that override directly.
+        // Hand key focus to an invisible helper instead of ordering SPIKE out and back in,
+        // which made the whole surface blink for a frame. AppKit then resigns key normally.
         if panel.isKeyWindow {
-            panel.orderOut(nil)
-            panel.orderFrontRegardless()
+            keyDrain.makeKey()
+            keyDrain.orderOut(nil)
         }
     }
     func showAdditionalSettings() {
@@ -585,19 +585,19 @@ struct SurfaceView: View {
             parent.addItem(entry)
             return entry
         }
-        _ = item("Папка для снимков и видео…", #selector(chooseSelfieFolder), in: menu)
-        _ = item("Открыть папку Mirror", #selector(openSelfieFolder), in: menu)
+        _ = item("Folder for photos and videos…", #selector(chooseSelfieFolder), in: menu)
+        _ = item("Open Mirror folder", #selector(openSelfieFolder), in: menu)
         menu.addItem(.separator())
-        let music = item("Приоритет музыки", #selector(toggleMusicPriority), in: menu)
+        let music = item("Music priority", #selector(toggleMusicPriority), in: menu)
         music.state = state.ambientMedia.musicPriorityEnabled ? .on : .off
         if state.ambientMedia.musicPriorityEnabled {
-            _ = item("Разрешить Spotify и Music…", #selector(requestMusicPermissions), in: menu)
+            _ = item("Allow Spotify and Music…", #selector(requestMusicPermissions), in: menu)
         }
         let screens = NSMenu()
-        let screenItem = NSMenuItem(title: "Экран", action: nil, keyEquivalent: "")
+        let screenItem = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
         screenItem.submenu = screens
         menu.addItem(screenItem)
-        let auto = item("Автоматически", #selector(selectScreen(_:)), in: screens)
+        let auto = item("Automatic", #selector(selectScreen(_:)), in: screens)
         auto.state = selectedDisplay == nil ? .on : .off
         for screen in NSScreen.screens {
             let entry = item(screen.localizedName, #selector(selectScreen(_:)), in: screens)
@@ -605,17 +605,17 @@ struct SurfaceView: View {
             entry.state = selectedDisplay == displayID(screen) ? .on : .off
         }
         let experiments = NSMenu()
-        let advancedItem = NSMenuItem(title: "Эксперименты", action: nil, keyEquivalent: "")
+        let advancedItem = NSMenuItem(title: "Experiments", action: nil, keyEquivalent: "")
         advancedItem.submenu = experiments
         menu.addItem(advancedItem)
-        let tabs = item("Классические вкладки", #selector(toggleSideTabs), in: experiments)
+        let tabs = item("Classic tabs", #selector(toggleSideTabs), in: experiments)
         tabs.state = state.usesSideTabs ? .off : .on
-        let virtualMode = item("Поверхность без брови", #selector(toggleVirtual), in: experiments)
+        let virtualMode = item("Surface without notch", #selector(toggleVirtual), in: experiments)
         virtualMode.state = virtual ? .on : .off
-        let helper = item("Системные данные плеера", #selector(toggleSystemMedia), in: experiments)
+        let helper = item("System player data", #selector(toggleSystemMedia), in: experiments)
         helper.state = state.ambientMedia.experimentalMediaEnabled ? .on : .off
         menu.addItem(.separator())
-        _ = item("Выйти из SPIKE", #selector(quit), in: menu)
+        _ = item("Quit SPIKE", #selector(quit), in: menu)
         let point = NSPoint(x: SurfaceLayout.sideTabsContentPadding,
                             y: host.isFlipped ? host.bounds.height - 20 : 20)
         menu.popUp(positioning: nil, at: point, in: host)
@@ -680,6 +680,14 @@ struct SurfaceView: View {
             || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
             glassAvailable: SurfaceMaterialView.glassAvailable).isGlass
     }
+    func changeGlass(_ value: SurfaceGlassSettings) {
+        guard value.tint.isFinite, value.depth.isFinite else { return }
+        var next = value
+        next.tint = min(1, max(0, next.tint))
+        next.depth = min(SurfaceGlassSettings.maxDepth, max(0, next.depth))
+        state.appearance.glass = next
+        state.appearance.save()
+    }
     @objc func toggleGlass() {
         // Finish the existing picker session before its RGB/alpha controls become inactive.
         if colorPickerOpen { NSColorPanel.shared.close() }
@@ -692,7 +700,7 @@ struct SurfaceView: View {
         picker.setTarget(nil)
         picker.showsAlpha = state.appearance.isTransparent
         picker.color = state.appearance.nsColor
-        picker.title = state.appearance.isTransparent ? "SPIKE · Цвет и прозрачность" : "SPIKE · Цвет"
+        picker.title = state.appearance.isTransparent ? "SPIKE · Color and transparency" : "SPIKE · Color"
         picker.setTarget(self)
         picker.setAction(#selector(surfaceColorChanged(_:)))
     }
@@ -752,6 +760,20 @@ struct SurfaceView: View {
     @objc func quit() { NSApp.terminate(nil) }
 }
 
+/// The clear-glass fix overrides an undocumented AppKit hook; report loudly if AppKit drops it.
+@MainActor func checkGlassActiveAppearance() {
+    let selector = NSSelectorFromString("_hasActiveAppearanceIgnoringKeyFocus")
+    guard NSWindow.instancesRespond(to: selector) else {
+        print("WARNING: AppKit no longer has _hasActiveAppearanceIgnoringKeyFocus; glass may turn frosted when SPIKE is not key.")
+        return
+    }
+    let panel = SurfacePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    typealias Hook = @convention(c) (AnyObject, Selector) -> Bool
+    let hook = unsafeBitCast(panel.method(for: selector), to: Hook.self)
+    precondition(hook(panel, selector) && !panel.isKeyWindow, "Surface must look active without key focus")
+    print("Glass checks passed: active appearance without key focus.")
+}
+
 if CommandLine.arguments.contains("--self-test") {
     SurfaceAppearance.check()
     checkGeometry()
@@ -770,6 +792,7 @@ if CommandLine.arguments.contains("--self-test") {
     checkArtworkPalette()
     checkASCIIFlow()
     checkIdentityImages()
+    checkGlassActiveAppearance()
 } else if CommandLine.arguments.contains("--appearance-self-test") {
     SurfaceAppearance.check()
     checkASCIIFlowAppearance()
@@ -834,8 +857,8 @@ if CommandLine.arguments.contains("--self-test") {
     let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
     guard lockFD >= 0 else {
         let alert = NSAlert()
-        alert.messageText = "Не удалось запустить ONE"
-        alert.informativeText = "Не удалось открыть файл блокировки: " + String(cString: strerror(errno))
+        alert.messageText = "Couldn't start ONE"
+        alert.informativeText = "Couldn't open the lock file: " + String(cString: strerror(errno))
         alert.runModal()
         exit(1)
     }
@@ -844,8 +867,8 @@ if CommandLine.arguments.contains("--self-test") {
         close(lockFD)
         if error == EWOULDBLOCK { exit(0) }
         let alert = NSAlert()
-        alert.messageText = "Не удалось запустить ONE"
-        alert.informativeText = "Не удалось проверить единственный экземпляр: " + String(cString: strerror(error))
+        alert.messageText = "Couldn't start ONE"
+        alert.informativeText = "Couldn't check for a single instance: " + String(cString: strerror(error))
         alert.runModal()
         exit(1)
     }

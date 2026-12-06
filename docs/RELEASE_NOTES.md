@@ -1,6 +1,14 @@
 # SPIKE 0.1.0 — installation preview
 
-Public installation preview `v0.1.0-preview.5`, app version 0.1.0, build 5. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.5).
+Public installation preview `v0.1.0-preview.6`, app version 0.1.0, build 6. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6).
+
+## Changed in preview.6 · clear and simple
+
+- **Liquid Glass settings.** With Liquid Glass selected, Appearance shows its own controls: **Clear glass** (frosted or clear), **Tint** in the SPIKE colour and **Depth**, a window-coloured veil that keeps text readable on busy wallpapers. The chosen glass now stays exactly as set in Now Playing, Mirror and settings, and through collapse and expand; before, it fell back to frosted whenever settings closed. Reset returns the standard glass. Settings persist between launches.
+- **One gesture for settings.** Right-click, two-finger tap or Control-click opens Deep SPIKE directly; doing it again closes it. The long context menu is gone: everything it held is in the settings pages or under **More…**, including Quit.
+- **A timeline for every source.** Browsers and other players now show the progress bar too, read-only; Spotify and Apple Music stay seekable.
+- **Smoother Deep SPIKE.** Closing settings no longer makes the surface blink, the settings pages have no scroll surface, and clear glass keeps a light veil and text halo so it stays readable over white windows.
+- **English interface.** Every label, hint, status message and macOS permission prompt is now in English.
 
 ## Changed in preview.5 · solid surface
 
@@ -17,7 +25,7 @@ Public installation preview `v0.1.0-preview.5`, app version 0.1.0, build 5. SPIK
 
 ### Known issue in preview.4 (fixed in preview.5)
 
-With the experimental **Liquid Glass** material, parts of the expanded panel can let the pointer through to the app or desktop underneath, so a click meant for SPIKE may land on another window. Until this is fixed, switch the surface material in Deep SPIKE → «Внешний вид» (Appearance) if this happens to you.
+With the experimental **Liquid Glass** material, parts of the expanded panel can let the pointer through to the app or desktop underneath, so a click meant for SPIKE may land on another window. Until this is fixed, switch the surface material in Deep SPIKE → Appearance if this happens to you.
 
 ## Changed in preview.3
 
@@ -32,7 +40,7 @@ With the experimental **Liquid Glass** material, parts of the expanded panel can
 - Compact hover surface with Now Playing and Mirror.
 - Music-priority source selection, local controls and an audio-reactive ASCII visual.
 - Click-to-photo and hold-to-video with explicit microphone use and local files.
-- Deep SPIKE appearance, system colours, transparency, Rainbow, experimental Liquid Glass, personal image and effects.
+- Deep SPIKE appearance, system colours, transparency, Rainbow, Liquid Glass with tint and depth, personal image and effects.
 - Bounded audio cleanup retries and an audio quit deadline independent of video finalisation.
 
 ## Checked and remaining

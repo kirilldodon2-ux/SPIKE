@@ -105,19 +105,19 @@ struct MirrorLightControl: View {
                     .frame(width: 16, height: 18)
             }
             .buttonStyle(SurfaceButtonStyle())
-            .accessibilityLabel(controller.lightStrength > 0 ? "Выключить подсветку" : "Включить подсветку")
-            .accessibilityValue(controller.lightStrength > 0 ? "Включена" : "Выключена")
+            .accessibilityLabel(controller.lightStrength > 0 ? "Turn off the light" : "Turn on the light")
+            .accessibilityValue(controller.lightStrength > 0 ? "On" : "Off")
             Slider(value: Binding(get: { controller.lightWarmth },
                                   set: { controller.setLightWarmth($0) }), in: 0...1)
                 .tint(Color(red: 1, green: 0.78, blue: 0.52))
                 .frame(width: 76)
-                .accessibilityLabel("Тепло подсветки Mirror")
-                .accessibilityValue("\(Int(controller.lightWarmth * 100)) процентов")
-                .help("Холоднее ← → Теплее · не включает свет")
+                .accessibilityLabel("Mirror light warmth")
+                .accessibilityValue("\(Int(controller.lightWarmth * 100)) percent")
+                .help("Cooler ← → Warmer · doesn't turn the light on")
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
         .background(Capsule().fill(Color.white.opacity(0.06)))
         .disabled(controller.status != .ready)
-        .help("Включить или выключить свет по краям экрана")
+        .help("Turn the screen-edge light on or off")
     }
 }

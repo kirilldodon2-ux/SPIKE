@@ -5,6 +5,46 @@ enum SurfaceMaterial: String, Sendable {
     case solid, glass
 }
 
+/// Native Liquid Glass knobs. They only affect the glass material; the defaults are the
+/// original look (regular, untinted, no veil).
+struct SurfaceGlassSettings: Equatable, Sendable {
+    var isClear = false
+    /// Strength of the SPIKE colour tint, 0...1.
+    var tint: Double = 0
+    /// Window-colour veil over the glass for legibility, 0...maxDepth.
+    var depth: Double = 0
+    static let standard = SurfaceGlassSettings()
+    static let maxDepth = 0.4
+    /// Clear glass barely diffuses; a light built-in veil keeps ink readable over white windows.
+    static let clearBaseVeil = 0.18
+    /// Veil actually drawn: the user's depth plus the clear-glass base.
+    var effectiveVeil: Double { min(0.6, depth + (isClear ? Self.clearBaseVeil : 0)) }
+
+    private static let clearKey = "surface.glass.clear"
+    private static let tintKey = "surface.glass.tint"
+    private static let depthKey = "surface.glass.depth"
+    // Retired knob from an unreleased build; removed on the next save.
+    private static let interactiveKey = "surface.glass.interactive"
+
+    static func load(from defaults: UserDefaults) -> SurfaceGlassSettings {
+        var value = SurfaceGlassSettings()
+        value.isClear = defaults.bool(forKey: clearKey)
+        if let tint = defaults.object(forKey: tintKey) as? Double, tint.isFinite {
+            value.tint = min(1, max(0, tint))
+        }
+        if let depth = defaults.object(forKey: depthKey) as? Double, depth.isFinite {
+            value.depth = min(maxDepth, max(0, depth))
+        }
+        return value
+    }
+    func save(to defaults: UserDefaults) {
+        if isClear { defaults.set(true, forKey: Self.clearKey) } else { defaults.removeObject(forKey: Self.clearKey) }
+        defaults.removeObject(forKey: Self.interactiveKey)
+        if tint > 0 { defaults.set(tint, forKey: Self.tintKey) } else { defaults.removeObject(forKey: Self.tintKey) }
+        if depth > 0 { defaults.set(depth, forKey: Self.depthKey) } else { defaults.removeObject(forKey: Self.depthKey) }
+    }
+}
+
 /// AppKit resolves dynamic colours on main; rendering receives only value types.
 struct SurfaceSystemColors: Equatable, Sendable {
     let background: SIMD3<Float>
@@ -44,6 +84,7 @@ struct SurfaceAppearance: Equatable, Sendable {
     var isRainbow = false
     var opacity: Double = 0.35
     var material: SurfaceMaterial = .solid
+    var glass = SurfaceGlassSettings.standard
     var usesSystemColors = false
     // Resolved only on the view's copy. Saved RGB/Rainbow are never replaced.
     private var systemColors: SurfaceSystemColors?
@@ -98,6 +139,8 @@ struct SurfaceAppearance: Equatable, Sendable {
     var accent: Color { isGlass ? .accentColor : Self.color(systemColors?.accent ?? readable(SIMD3(0, 0.82, 0.9))) }
     var recording: Color { isGlass ? .red : Self.color(readable(SIMD3(1, 0.23, 0.19))) }
     var oppositeInk: Color { usesLightInk ? .black : .white }
+    /// The SPIKE colour used to tint glass, independent of transparency.
+    var tintColor: Color { Self.color(isRainbow ? Self.rainbowRGB[5] : backgroundRGB) }
     var nsColor: NSColor {
         NSColor(srgbRed: CGFloat(backgroundRGB.x), green: CGFloat(backgroundRGB.y),
                 blue: CGFloat(backgroundRGB.z), alpha: isTransparent ? opacity : 1)
@@ -148,6 +191,7 @@ struct SurfaceAppearance: Equatable, Sendable {
     func resettingColor() -> SurfaceAppearance {
         var value = Self.black
         value.material = material
+        value.glass = glass
         return value
     }
 
@@ -194,6 +238,7 @@ struct SurfaceAppearance: Equatable, Sendable {
         guard components.allSatisfy(\.isFinite) else { return nil }
         self.init(components: components.map { min(1, max(0, $0)) })
         material = previous.material
+        glass = previous.glass
         isTransparent = previous.isTransparent
         // Opacity changes keep Rainbow; choosing a different RGB returns to flat colour.
         isRainbow = previous.isRainbow && (0..<3).allSatisfy {
@@ -221,6 +266,7 @@ struct SurfaceAppearance: Equatable, Sendable {
         if let raw = defaults.string(forKey: materialKey), let material = SurfaceMaterial(rawValue: raw) {
             appearance.material = material
         }
+        appearance.glass = SurfaceGlassSettings.load(from: defaults)
         appearance.isTransparent = defaults.bool(forKey: transparencyKey)
         appearance.isRainbow = defaults.bool(forKey: rainbowKey)
         appearance.usesSystemColors = defaults.bool(forKey: systemColorsKey)
@@ -232,6 +278,7 @@ struct SurfaceAppearance: Equatable, Sendable {
     func save(to defaults: UserDefaults = .standard) {
         if usesSystemColors { defaults.set(true, forKey: Self.systemColorsKey) }
         else { defaults.removeObject(forKey: Self.systemColorsKey) }
+        glass.save(to: defaults)
         if material == .solid { defaults.removeObject(forKey: Self.materialKey) }
         else { defaults.set(material.rawValue, forKey: Self.materialKey) }
         if backgroundRGB == .zero { defaults.removeObject(forKey: Self.defaultsKey) }
@@ -298,6 +345,14 @@ struct SurfaceAppearance: Equatable, Sendable {
         precondition(glass.needsClearCanvas, "Glass must not be covered by an opaque Metal stage")
         precondition(SurfaceAppearance(color: .white, preserving: glass)?.material == .glass)
         precondition(glass.resettingColor().material == .glass)
+        var tuned = glass
+        tuned.glass = SurfaceGlassSettings(isClear: true, tint: 0.4, depth: 0.2)
+        tuned.save(to: defaults)
+        precondition(load(from: defaults).glass == tuned.glass, "Glass settings must persist")
+        precondition(tuned.resettingColor().glass == tuned.glass, "Colour reset keeps glass settings")
+        tuned.glass = .standard
+        tuned.save(to: defaults)
+        precondition(load(from: defaults).glass == .standard)
         precondition(glass.resettingColor().backgroundRGB == .zero)
         glass.isTransparent = true
         glass.isRainbow = true
@@ -399,9 +454,12 @@ extension EnvironmentValues {
 private struct SurfaceInkLegibility: ViewModifier {
     @Environment(\.surfaceAppearance) private var appearance
     func body(content: Content) -> some View {
-        let needsHalo = appearance.isTransparent && !appearance.isGlass
-        content.shadow(color: needsHalo ? appearance.oppositeInk.opacity(0.8) : .clear,
-                       radius: needsHalo ? 0.8 : 0)
+        let clearGlass = appearance.isGlass && appearance.glass.isClear
+        let needsHalo = (appearance.isTransparent && !appearance.isGlass) || clearGlass
+        // Glass ink follows the system scheme, so its halo uses the adaptive window colour.
+        let halo = clearGlass ? Color(nsColor: .windowBackgroundColor) : appearance.oppositeInk
+        content.shadow(color: needsHalo ? halo.opacity(0.8) : .clear,
+                       radius: needsHalo ? (clearGlass ? 1.2 : 0.8) : 0)
     }
 }
 extension View {

@@ -7,7 +7,7 @@
   <p><strong>A little space on either side.</strong></p>
   <p>Music on the left. Mirror on the right.</p>
   <p>
-    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.5">Download the preview</a> ·
+    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6">Download the preview</a> ·
     <a href="docs/INSTALL.md">First launch</a> ·
     <a href="docs/MANIFESTO.ru.md">Манифест · RU</a>
   </p>
@@ -54,7 +54,7 @@ Photos and videos are saved on your Mac, to Desktop or a folder you choose. The 
 
 ## Make the little space yours
 
-Choose a colour, use the macOS palette, soften the background with transparency, or try Rainbow and experimental Liquid Glass. Text and controls follow the surface; artwork, camera pixels and your personal image keep their own colours.
+Choose a colour, use the macOS palette, soften the background with transparency, or try Rainbow and Liquid Glass with its own tint, depth and clarity. Text and controls follow the surface; artwork, camera pixels and your personal image keep their own colours.
 
 Put a PNG, JPEG or GIF on the right. Add a little Pulse, Orbit, Breathe or VHS if you like. The same object can feel different while keeping its two familiar actions.
 
@@ -62,7 +62,7 @@ Put a PNG, JPEG or GIF on the right. Add a little Pulse, Orbit, Breathe or VHS i
 | :---: | :---: | :---: | :---: |
 | ![Collapsed SPIKE in pink](docs/assets/spike-colour-pink.png) | ![Collapsed SPIKE in purple](docs/assets/spike-colour-purple.png) | ![Collapsed SPIKE in orange](docs/assets/spike-colour-orange.png) | ![Collapsed SPIKE in sand](docs/assets/spike-colour-sand.png) |
 
-Right-click → **SPIKE settings** opens Deep SPIKE below the live surface. Change a setting and see the result above it.
+Right-click, two-finger tap or Control-click SPIKE to open Deep SPIKE below the live surface. Change a setting and see the result above it. Folders, display, music permissions, experiments and Quit live under **More…**.
 
 <details>
 <summary>Deep SPIKE — the design study</summary>
@@ -84,7 +84,7 @@ The artwork and personal image stay nearby. Hover to open; move away to return t
 
 ## Try SPIKE
 
-Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.5) and download **SPIKE-0.1.0-preview.5-arm64.dmg** under Assets.
+Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6) and download **SPIKE-0.1.0-preview.6-arm64.dmg** under Assets.
 
 1. Open the DMG and drag **SPIKE.app** to **Applications**.
 2. Launch SPIKE from Applications.

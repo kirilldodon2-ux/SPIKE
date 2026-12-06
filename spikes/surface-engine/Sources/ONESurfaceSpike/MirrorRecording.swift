@@ -57,12 +57,12 @@ final class MirrorMovieWriter: @unchecked Sendable {
                 kCVPixelBufferIOSurfacePropertiesKey as String: [:]
             ])
         guard writer.canAdd(video), writer.canAdd(audio) else {
-            throw Self.error("Не удалось настроить запись видео со звуком")
+            throw Self.error("Couldn't set up video recording with sound")
         }
         writer.add(video)
         writer.add(audio)
         guard writer.startWriting() else {
-            let error = writer.error ?? Self.error("Не удалось создать видео")
+            let error = writer.error ?? Self.error("Couldn't create the video")
             writer.cancelWriting()
             try? FileManager.default.removeItem(at: url)
             throw error
@@ -98,7 +98,7 @@ final class MirrorMovieWriter: @unchecked Sendable {
         // Real-time backpressure drops a frame instead of growing memory or blocking capture.
         if allocation == kCVReturnWouldExceedAllocationThreshold { return }
         guard allocation == kCVReturnSuccess, let destination else {
-            throw Self.error("Не удалось подготовить кадр видео")
+            throw Self.error("Couldn't prepare a video frame")
         }
         let image = Self.mirroredCrop(buffer, aspect: aspect)
         let scaled = image.transformed(by: CGAffineTransform(
@@ -106,7 +106,7 @@ final class MirrorMovieWriter: @unchecked Sendable {
         context.render(scaled, to: destination, bounds: CGRect(origin: .zero, size: size),
                        colorSpace: CGColorSpaceCreateDeviceRGB())
         guard adaptor.append(destination, withPresentationTime: time) else {
-            throw writer.error ?? Self.error("Не удалось записать кадр видео")
+            throw writer.error ?? Self.error("Couldn't write a video frame")
         }
         lastVideoTime = time
         hasVideo = true
@@ -120,7 +120,7 @@ final class MirrorMovieWriter: @unchecked Sendable {
         try checkFailure()
         guard audio.isReadyForMoreMediaData else { return }
         guard audio.append(sample) else {
-            throw writer.error ?? Self.error("Не удалось записать звук")
+            throw writer.error ?? Self.error("Couldn't record audio")
         }
         lastAudioTime = time
         hasAudio = true
@@ -128,7 +128,7 @@ final class MirrorMovieWriter: @unchecked Sendable {
 
     private func checkFailure() throws {
         guard writer.status == .writing else {
-            throw writer.error ?? Self.error("Запись видео прервалась")
+            throw writer.error ?? Self.error("Video recording stopped")
         }
     }
 
@@ -142,7 +142,7 @@ final class MirrorMovieWriter: @unchecked Sendable {
             return
         }
         guard writer.status == .writing else {
-            let message = writer.error?.localizedDescription ?? "Запись видео прервалась"
+            let message = writer.error?.localizedDescription ?? "Video recording stopped"
             try? FileManager.default.removeItem(at: url)
             completion(.failed(message))
             return
@@ -153,7 +153,7 @@ final class MirrorMovieWriter: @unchecked Sendable {
             if writer.status == .completed {
                 completion(.saved(url))
             } else {
-                let message = writer.error?.localizedDescription ?? "Не удалось сохранить видео"
+                let message = writer.error?.localizedDescription ?? "Couldn't save the video"
                 try? FileManager.default.removeItem(at: url)
                 completion(.failed(message))
             }

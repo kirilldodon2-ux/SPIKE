@@ -24,10 +24,10 @@ enum IdentityEffect: String, CaseIterable {
 
     var detail: String {
         switch self {
-        case .pulse: "Мягкий пульс и переливающийся свет."
-        case .orbit: "Медленное вращение с цветным послесвечением."
-        case .breathe: "Спокойное дыхание через прозрачность."
-        case .vhs: "Короткие зелёные и розовые VHS-помехи."
+        case .pulse: "A soft pulse with shimmering light."
+        case .orbit: "A slow spin with a colored afterglow."
+        case .breathe: "Calm breathing through transparency."
+        case .vhs: "Short green and pink VHS glitches."
         }
     }
 }
@@ -125,7 +125,7 @@ struct IdentityAnchorView: View {
             cornerRadius: SurfaceLayout.miniTileCornerRadius)
             .frame(width: wingWidth, height: 32)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("SPIKE — открыть или свернуть; правый клик — меню")
+            .accessibilityLabel("SPIKE: click to open or close, right-click for settings")
     }
 }
 
@@ -137,7 +137,7 @@ struct IdentitySettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Свой знак").font(.system(size: 17, weight: .semibold))
+                Text("Custom mark").font(.system(size: 17, weight: .semibold))
                 Spacer()
                 Text("PNG · JPEG · GIF").font(.system(size: 11)).foregroundStyle(.secondary)
             }
@@ -146,7 +146,7 @@ struct IdentitySettingsView: View {
                 IdentityEffectImage(identity: identity, edge: 72, active: identity.previewVisible)
             }
             .frame(height: 124)
-            .accessibilityLabel("Предпросмотр картинки: \(identity.effect.title)")
+            .accessibilityLabel("Image preview: \(identity.effect.title)")
 
             HStack(spacing: 6) {
                 ForEach(IdentityEffect.allCases, id: \.self) { effect in
@@ -170,21 +170,21 @@ struct IdentitySettingsView: View {
             Text(identity.effect.detail).font(.system(size: 11)).foregroundStyle(.secondary)
             VStack(spacing: 8) {
                 HStack {
-                    Text("Сила эффекта").font(.system(size: 12, weight: .medium))
+                    Text("Effect strength").font(.system(size: 12, weight: .medium))
                     Spacer()
                     Text("\(Int((identity.effectStrength * 100).rounded()))%")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                 }
                 Slider(value: Binding(get: { identity.effectStrength }, set: { identity.setEffectStrength($0) }), in: 0...1)
-                    .tint(.mint).accessibilityLabel("Сила эффекта картинки")
+                    .tint(.mint).accessibilityLabel("Image effect strength")
             }
             HStack {
-                Button("Сменить картинку…") { identity.chooseImage() }
+                Button("Change image…") { identity.chooseImage() }
                 Spacer()
-                Button("Вернуть логотип") { identity.restoreLogo() }
+                Button("Restore logo") { identity.restoreLogo() }
             }
             .controlSize(.small).disabled(identity.isLoading)
-            Text(reduceMotion ? "Reduce Motion: картинка и эффекты остаются статичными." : "0% — исходная картинка. GIF продолжает свою анимацию.")
+            Text(reduceMotion ? "Reduce Motion: the image and effects stay still." : "0% shows the original image. GIFs keep their own animation.")
                 .font(.system(size: 10)).foregroundStyle(.secondary)
         }
         .padding(24).frame(width: 400, height: 430, alignment: .top)

@@ -197,7 +197,7 @@ final class VisualAudioWorker: @unchecked Sendable {
     init(makeCapture: @escaping @Sendable () throws -> any VisualAudioCapture = {
         guard #available(macOS 14.2, *) else {
             throw NSError(domain: "SPIKE.Audio", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Нужна macOS 14.2+"])
+                userInfo: [NSLocalizedDescriptionKey: "Requires macOS 14.2+"])
         }
         return SystemAudioTap()
     }) { self.makeCapture = makeCapture }
@@ -219,7 +219,7 @@ final class VisualAudioWorker: @unchecked Sendable {
         queue.async { [self] in
             cleanUp(request: request) { [self] cleaned in
                 guard cleaned else {
-                    deliver(.init(), "Не удалось освободить аудиовход · перезапусти SPIKE")
+                    deliver(.init(), "Couldn't release audio input · restart SPIKE")
                     return
                 }
                 begin(request: request, deliver: deliver)
@@ -252,7 +252,7 @@ final class VisualAudioWorker: @unchecked Sendable {
                 let time = ProcessInfo.processInfo.systemUptime
                 let frames = mailbox.copy(into: &left, right: &right)
                 guard frames > lastFrames else {
-                    deliver(.init(), time - began > 5 ? "Ждём системный звук" : "Ждём аудио")
+                    deliver(.init(), time - began > 5 ? "Waiting for system audio" : "Waiting for audio")
                     return
                 }
                 lastFrames = frames
@@ -262,7 +262,7 @@ final class VisualAudioWorker: @unchecked Sendable {
             self.timer = timer
             timer.resume()
         } catch {
-            let message = "Аудиовход недоступен: \(error.localizedDescription)"
+            let message = "Audio input unavailable: \(error.localizedDescription)"
             cleanUp(request: request) { _ in deliver(.init(), message) }
         }
     }
@@ -340,7 +340,7 @@ extension VisualAudioWorker {
         generation += 1
         let run = generation
         frame = .init()
-        diagnostic = shouldRun ? "Ждём аудио" : nil
+        diagnostic = shouldRun ? "Waiting for audio" : nil
         if shouldRun {
             worker.start { [weak self] frame, diagnostic in
                 Task { @MainActor [weak self] in
@@ -353,7 +353,7 @@ extension VisualAudioWorker {
             worker.stop { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == run else { return }
-                    self.diagnostic = "Не удалось остановить аудиовход · перезапусти SPIKE"
+                    self.diagnostic = "Couldn't stop audio input · restart SPIKE"
                 }
             }
         }

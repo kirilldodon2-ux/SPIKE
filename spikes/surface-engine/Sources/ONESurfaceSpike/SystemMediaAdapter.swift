@@ -62,15 +62,15 @@ import ImageIO
             child.terminationHandler = { [weak self] child in
                 DispatchQueue.main.async {
                     guard let self, self.generation == token else { return }
-                    self.fail("Данные плеера недоступны (код \(child.terminationStatus))")
+                    self.fail("Player data unavailable (code \(child.terminationStatus))")
                 }
             }
             try child.run()
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self, self.generation == token, !self.received else { return }
-                self.fail("Плеер не ответил вовремя")
+                self.fail("The player didn't respond in time")
             }
-        } catch { fail("Не удалось запустить наблюдение плеера: \(error.localizedDescription)") }
+        } catch { fail("Couldn't start watching the player: \(error.localizedDescription)") }
     }
 
     func stop() {
@@ -125,7 +125,7 @@ import ImageIO
             child.terminationHandler = { [weak self] child in
                 DispatchQueue.main.async {
                     self?.commands.removeAll { $0 === child }
-                    if child.terminationStatus != 0 { self?.onFailure?("Плеер не принял команду") }
+                    if child.terminationStatus != 0 { self?.onFailure?("The player didn't accept the command") }
                 }
             }
             commands.append(child)
@@ -133,7 +133,7 @@ import ImageIO
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                 if child.isRunning { Self.terminate(child) }
             }
-        } catch { onFailure?("Не удалось отправить команду плееру") }
+        } catch { onFailure?("Couldn't send the command to the player") }
     }
 }
 
@@ -198,20 +198,20 @@ private final class SystemMediaStreamDecoder: Sendable {
         let maximumLine = 12 * 1024 * 1024
 
         func receive(_ data: Data) -> Result {
-            guard !data.isEmpty else { return .init(error: "Поток данных плеера закрыт") }
+            guard !data.isEmpty else { return .init(error: "The player data stream closed") }
             buffer.append(data)
             var result = Result()
             while let end = buffer.firstIndex(of: 10) {
                 guard buffer.distance(from: buffer.startIndex, to: end) <= maximumLine else {
-                    return .init(error: "Слишком большой ответ плеера")
+                    return .init(error: "The player response is too large")
                 }
                 guard let sample = decode(Data(buffer[..<end])) else {
-                    return .init(error: "Некорректный ответ плеера")
+                    return .init(error: "Invalid player response")
                 }
                 buffer.removeSubrange(...end)
                 result.snapshots.append(sample)
             }
-            guard buffer.count <= maximumLine else { return .init(error: "Слишком большой ответ плеера") }
+            guard buffer.count <= maximumLine else { return .init(error: "The player response is too large") }
             return result
         }
 

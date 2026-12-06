@@ -95,7 +95,7 @@ func checkVisualAudioLifecycle() {
         lifecycleWait(failed, "bounded permanent stop failure")
         precondition(capture.stops == 4 && worker.snapshotForCheck().ownsCapture)
         let blocked = DispatchSemaphore(value: 0)
-        worker.start { _, diagnostic in if diagnostic?.contains("освободить") == true { blocked.signal() } }
+        worker.start { _, diagnostic in if diagnostic?.contains("release") == true { blocked.signal() } }
         lifecycleWait(blocked, "retained capture blocks second start")
         precondition(capture.stops == 8 && capture.starts == 1 && creations.withLock { $0 } == 1)
         capture.configure()

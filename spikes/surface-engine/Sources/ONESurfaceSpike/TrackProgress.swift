@@ -140,8 +140,8 @@ struct TrackProgressView: View {
                     })
                 .onHover { hover = $0 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Позиция трека")
-                .accessibilityValue("\(current) из \(total)")
+                .accessibilityLabel("Track position")
+                .accessibilityValue("\(current) of \(total)")
                 .accessibilityAdjustableAction { direction in
                     switch direction {
                     case .increment: commit(elapsed + 5)
@@ -150,21 +150,37 @@ struct TrackProgressView: View {
                     }
                 }
             } else {
-                HStack(spacing: 6) {
-                    Text("\(current) / \(total)")
-                    Spacer(minLength: 0)
-                    if let enableSeeking {
-                        Button(action: enableSeeking) {
-                            Image(systemName: "slider.horizontal.3")
-                                .frame(width: 22, height: 22)
+                // Read-only timeline: the same bar, without a grab area, for players SPIKE can't seek.
+                VStack(spacing: 0) {
+                    GeometryReader { geometry in
+                        let x = geometry.size.width * elapsed / progress.duration
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(appearance.primary.opacity(0.20))
+                            Capsule().fill(appearance.primary.opacity(0.82)).frame(width: x)
                         }
-                        .buttonStyle(.plain)
-                        .help("Включить перемотку для этого плеера")
-                        .accessibilityLabel("Включить перемотку для этого плеера")
+                        .frame(height: 2)
+                        .animation(reduceMotion ? nil : .linear(duration: 0.2), value: x)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(height: 13)
+                    HStack(spacing: 6) {
+                        Text(current)
+                        Spacer(minLength: 0)
+                        if let enableSeeking {
+                            Button(action: enableSeeking) {
+                                Image(systemName: "slider.horizontal.3")
+                                    .frame(width: 22, height: 11)
+                                    .contentShape(Rectangle().inset(by: -6))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Enable seeking for this player")
+                            .accessibilityLabel("Enable seeking for this player")
+                        }
+                        Text(total)
                     }
                 }
-                .accessibilityLabel("Прогресс воспроизведения")
-                .accessibilityValue("\(current) из \(total)")
+                .accessibilityLabel("Playback progress")
+                .accessibilityValue("\(current) of \(total)")
             }
         }
         .font(.system(size: 9, weight: .medium))

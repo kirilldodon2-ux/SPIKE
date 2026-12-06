@@ -1,12 +1,12 @@
 # Install SPIKE preview
 
-This preview is built for **Apple Silicon**. Open the public [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.5) and download **SPIKE-0.1.0-preview.5-arm64.dmg** from Assets. Do not choose the automatically generated source-code ZIP/TAR files for installation.
+This preview is built for **Apple Silicon**. Open the public [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.6) and download **SPIKE-0.1.0-preview.6-arm64.dmg** from Assets. Do not choose the automatically generated source-code ZIP/TAR files for installation.
 
 1. Open the SPIKE DMG.
 2. Drag **SPIKE.app** onto the **Applications** shortcut. Quit an older SPIKE before replacing it.
 3. Open SPIKE from Applications. You can eject the DMG afterwards.
 
-SPIKE appears at the top of the screen without a permanent Dock or menu-bar icon. Hover to expand; right-click → settings. Quit using its right-click menu.
+SPIKE appears at the top of the screen without a permanent Dock or menu-bar icon. Hover to expand; right-click or two-finger tap opens settings. Quit from Settings → **More…** → **Quit SPIKE**.
 
 ## Check the first installation in a new macOS profile
 
