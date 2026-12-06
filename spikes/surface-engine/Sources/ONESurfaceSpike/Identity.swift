@@ -21,13 +21,16 @@ private struct IdentityError: LocalizedError {
 }
 
 enum IdentityImages {
-    static let maximumBytes = 16 * 1024 * 1024
+    static let maximumBytes = 40 * 1024 * 1024
+    /// Frames kept in memory; longer GIFs are thinned evenly and keep their total duration.
     static let maximumFrames = 240
+    /// Frames read from a source GIF; beyond this, import is refused rather than stalling.
+    static let maximumSourceFrames = 2400
 
     static func load(_ url: URL) throws -> (Data, IdentityAsset) {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard values.isRegularFile == true, let size = values.fileSize, size <= maximumBytes else {
-            throw IdentityError("Choose a PNG, JPEG or GIF up to 16 MB.")
+            throw IdentityError("Choose a PNG, JPEG or GIF up to 40 MB.")
         }
         let data = try Data(contentsOf: url)
         guard data.count <= maximumBytes,
@@ -37,9 +40,11 @@ enum IdentityImages {
               [UTType.png.identifier, UTType.jpeg.identifier, UTType.gif.identifier].contains(type as String)
         else { throw IdentityError("Couldn't read the image. PNG, JPEG and GIF are supported.") }
         let count = CGImageSourceGetCount(source)
-        guard count > 0, count <= maximumFrames else {
-            throw IdentityError("A GIF can have at most 240 frames. Choose a shorter animation.")
+        guard count > 0, count <= maximumSourceFrames else {
+            throw IdentityError("This GIF is very long. Choose one with at most \(maximumSourceFrames) frames.")
         }
+        // Keep every n-th frame; skipped frames extend the kept one, so speed is unchanged.
+        let stride = (count + maximumFrames - 1) / maximumFrames
         var frames: [CGImage] = []
         var ends: [TimeInterval] = []
         var duration: TimeInterval = 0
@@ -51,6 +56,14 @@ enum IdentityImages {
                   width.intValue <= 4096, height.intValue <= 4096 else {
                 throw IdentityError("The image is too large: 4096 × 4096 pixels at most.")
             }
+            let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? NSNumber)?.doubleValue
+                ?? (gif?[kCGImagePropertyGIFDelayTime] as? NSNumber)?.doubleValue ?? 0.1
+            duration += delay.isFinite && delay >= 0.02 ? delay : 0.1
+            guard index % stride == 0 else {
+                ends[ends.count - 1] = duration
+                continue
+            }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -60,10 +73,6 @@ enum IdentityImages {
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else {
                 throw IdentityError("Couldn't load an image frame. Try another file.")
             }
-            let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-            let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? NSNumber)?.doubleValue
-                ?? (gif?[kCGImagePropertyGIFDelayTime] as? NSNumber)?.doubleValue ?? 0.1
-            duration += delay.isFinite && delay >= 0.02 ? delay : 0.1
             frames.append(image)
             ends.append(duration)
         }
@@ -216,6 +225,18 @@ enum IdentityImages {
         precondition(asset.frameIndex(elapsed: 0.15, reduceMotion: false) == 1)
         precondition(asset.frameIndex(elapsed: 0.35, reduceMotion: false) == 0)
         precondition(asset.frameIndex(elapsed: 0.15, reduceMotion: true) == 0)
+        // A long GIF is thinned to the frame budget at the same speed, not refused.
+        let longURL = folder.appendingPathComponent("long.gif")
+        let longGIF = CGImageDestinationCreateWithURL(longURL as CFURL, UTType.gif.identifier as CFString, 500, nil)!
+        for index in 0..<500 {
+            CGImageDestinationAddImage(longGIF, index % 2 == 0 ? red : blue,
+                [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.05]] as CFDictionary)
+        }
+        precondition(CGImageDestinationFinalize(longGIF))
+        let long = try IdentityImages.load(longURL).1
+        precondition(long.frames.count <= IdentityImages.maximumFrames && long.frames.count >= 120)
+        precondition(abs((long.frameEnds.last ?? 0) - 25) < 0.01, "Thinning must keep the total duration")
+        try FileManager.default.removeItem(at: longURL)
         let original = try Data(contentsOf: saved)
         try FileManager.default.removeItem(at: gifURL)
         let restored = try IdentityImages.load(saved).1
@@ -238,6 +259,6 @@ enum IdentityImages {
         }
         try IdentityImages.reset(saved)
         precondition(!FileManager.default.fileExists(atPath: saved.path))
-        print("Identity checks passed: PNG/JPEG/GIF thumbnails, timing/loop/Reduce Motion, owned copy, invalid import preserves choice, reset.")
+        print("Identity checks passed: PNG/JPEG/GIF thumbnails, long-GIF thinning, timing/loop/Reduce Motion, owned copy, invalid import preserves choice, reset.")
     } catch { fatalError("Identity check: \(error)") }
 }

@@ -156,15 +156,24 @@ private struct DeepAppearanceSettings: View {
                                     .overlay(RoundedRectangle(cornerRadius: 7)
                                         .strokeBorder(appearance.primary.opacity(0.20)))
                                     .frame(width: 26, height: 26)
-                                Text(state.appearance.usesSystemColors ? "macOS" : hexColor)
-                                    .monospaced().foregroundStyle(appearance.secondary)
+                                if !showsGlass {
+                                    Text(state.appearance.usesSystemColors ? "macOS" : hexColor)
+                                        .monospaced().foregroundStyle(appearance.secondary)
+                                }
                             }
                             .frame(height: 28).padding(.horizontal, 2)
                         }
                         .buttonStyle(DeepControlStyle())
                         .disabled(state.appearance.usesSystemColors)
                         .accessibilityLabel("SPIKE color: \(hexColor)")
-                        Spacer(minLength: 0)
+                        .frame(width: showsGlass ? Self.glassLeading : nil, alignment: .leading)
+                        if showsGlass {
+                            // Glass keeps the solid layout's two rows: colour + tint, then depth.
+                            glassSliderBody("Tint", value: glassBinding(\.tint), range: 0...1)
+                                .help("How strongly the glass is tinted with this color.")
+                        } else {
+                            Spacer(minLength: 0)
+                        }
                         if showsGlass {
                             DeepResetButton(title: "Reset glass") {
                                 state.settingsActions.changeGlass(.standard)
@@ -177,12 +186,14 @@ private struct DeepAppearanceSettings: View {
                     }
                 }
                 if showsGlass {
-                    VStack(alignment: .leading, spacing: 6) {
-                        glassSlider("Tint", value: glassBinding(\.tint), range: 0...1)
-                            .help("How strongly the glass is tinted with the SPIKE color.")
-                        glassSlider("Depth", value: glassBinding(\.depth), range: 0...SurfaceGlassSettings.maxDepth)
-                            .help("A window-colored veil over the glass keeps text readable on any wallpaper.")
+                    HStack(spacing: 8) {
+                        Text("Depth").foregroundStyle(appearance.secondary)
+                            .frame(width: Self.glassLeading, alignment: .leading)
+                        glassSliderBody("Depth", value: glassBinding(\.depth), range: 0...SurfaceGlassSettings.maxDepth)
+                        Color.clear.frame(width: 28, height: 28).accessibilityHidden(true)
                     }
+                    .frame(height: 28)
+                    .help("A window-colored veil over the glass keeps text readable on any wallpaper.")
                 } else {
                 HStack(spacing: 8) {
                     Button(action: state.settingsActions.toggleSystemColors) {
@@ -210,14 +221,16 @@ private struct DeepAppearanceSettings: View {
         }
     }
 
-    private func glassSlider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+    /// Width shared by the colour swatch and the "Depth" label, so both sliders start together.
+    private static let glassLeading: CGFloat = 44
+
+    private func glassSliderBody(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
         HStack(spacing: 8) {
-            Text(title).foregroundStyle(appearance.secondary).frame(width: 62, alignment: .leading)
             Slider(value: value, in: range).accessibilityLabel(title)
             Text("\(Int((value.wrappedValue * 100).rounded()))%")
                 .monospacedDigit().foregroundStyle(appearance.secondary).frame(width: 36, alignment: .trailing)
         }
-        .frame(height: 22)
+        .frame(height: 28)
     }
 }
 
