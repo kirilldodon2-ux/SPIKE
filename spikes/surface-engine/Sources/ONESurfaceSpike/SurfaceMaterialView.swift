@@ -28,7 +28,9 @@ struct SurfaceMaterialView: View {
                 appearance.background
             }
         }
-        .allowsHitTesting(false)
+        // The background is the surface's collision plate. Marking it non-hit-testable let the
+        // window server pass clicks in empty gaps through to the window underneath, for every
+        // material. It sits behind all controls, so it only absorbs clicks nothing else takes.
         .accessibilityHidden(true)
     }
 }

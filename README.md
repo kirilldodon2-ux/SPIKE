@@ -7,7 +7,7 @@
   <p><strong>A little space on either side.</strong></p>
   <p>Music on the left. Mirror on the right.</p>
   <p>
-    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.4">Download the preview</a> ·
+    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.5">Download the preview</a> ·
     <a href="docs/INSTALL.md">First launch</a> ·
     <a href="docs/MANIFESTO.ru.md">Манифест · RU</a>
   </p>
@@ -84,7 +84,7 @@ The artwork and personal image stay nearby. Hover to open; move away to return t
 
 ## Try SPIKE
 
-Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.4) and download **SPIKE-0.1.0-preview.4-arm64.dmg** under Assets.
+Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.5) and download **SPIKE-0.1.0-preview.5-arm64.dmg** under Assets.
 
 1. Open the DMG and drag **SPIKE.app** to **Applications**.
 2. Launch SPIKE from Applications.

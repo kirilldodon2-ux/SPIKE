@@ -1,6 +1,10 @@
 # SPIKE 0.1.0 — installation preview
 
-Public installation preview `v0.1.0-preview.4`, app version 0.1.0, build 4. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.4).
+Public installation preview `v0.1.0-preview.5`, app version 0.1.0, build 5. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.5).
+
+## Changed in preview.5 · solid surface
+
+- Clicks no longer fall through empty parts of the expanded panel to the window or desktop underneath. The panel background now absorbs the pointer behind all controls, for every surface material. This fixes the known issue of preview.4.
 
 ## Changed in preview.4 · hardware optimization
 
@@ -11,7 +15,7 @@ Public installation preview `v0.1.0-preview.4`, app version 0.1.0, build 4. SPIK
 - The timeline grabs anywhere on its row (bar and time labels), glides between updates, grows on hover and never ignores a new drag while an earlier seek is still answering.
 - On the owner's M3 Pro, with the player expanded and Spotify playing, SPIKE dropped from about 52–55% CPU (development build) to about 28% (release build). Most of what remains is the live visual and interface animation. The decorative logo effects (Pulse, Orbit, Breathe, VHS) still redraw at 30 fps; set the effect strength to 0 if you want the lowest background load.
 
-### Known issue in preview.4
+### Known issue in preview.4 (fixed in preview.5)
 
 With the experimental **Liquid Glass** material, parts of the expanded panel can let the pointer through to the app or desktop underneath, so a click meant for SPIKE may land on another window. Until this is fixed, switch the surface material in Deep SPIKE → «Внешний вид» (Appearance) if this happens to you.
 
