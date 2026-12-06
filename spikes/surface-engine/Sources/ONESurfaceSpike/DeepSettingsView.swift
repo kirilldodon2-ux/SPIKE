@@ -43,7 +43,9 @@ struct DeepSettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
+            // minHeight 0 makes the page take the offered height: an overfull page is clipped
+            // here instead of pushing the whole settings block over the live surface.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
             HStack {
                 Button(action: state.settingsActions.additional) {
@@ -115,23 +117,28 @@ private struct DeepAppearanceSettings: View {
                         .toggleStyle(DeepSwitchStyle())
                         .help("Off: frosted glass. On: more of what's behind SPIKE shows through.")
                 } else {
-                    Toggle("Transparent background", isOn: Binding(get: { state.appearance.isTransparent }, set: { value in
-                        if value != state.appearance.isTransparent { state.settingsActions.toggleTransparency() }
-                    }))
-                    .toggleStyle(DeepSwitchStyle()).disabled(appearance.isGlass)
-                }
-                if state.appearance.isTransparent && !appearance.isGlass {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Background opacity").foregroundStyle(appearance.secondary)
-                            Spacer()
-                            Text("\(Int((state.appearance.opacity * 100).rounded()))%")
-                                .monospacedDigit().foregroundStyle(appearance.secondary)
+                    // One row in both states, so the fixed-height page never grows: the opacity
+                    // slider sits between the label and the switch while transparency is on.
+                    HStack(spacing: 10) {
+                        Text("Transparent").lineLimit(1)
+                        if state.appearance.isTransparent && !appearance.isGlass {
+                            Slider(value: Binding(get: { state.appearance.opacity }, set: { value in
+                                state.settingsActions.changeOpacity(value)
+                            }), in: 0...1)
+                            .accessibilityLabel("Background opacity")
+                            .accessibilityValue("\(Int((state.appearance.opacity * 100).rounded())) percent")
+                            .help("Background opacity: \(Int((state.appearance.opacity * 100).rounded()))%")
+                        } else {
+                            Spacer(minLength: 0)
                         }
-                        Slider(value: Binding(get: { state.appearance.opacity }, set: { value in
-                            state.settingsActions.changeOpacity(value)
-                        }), in: 0...1).accessibilityLabel("Background opacity")
+                        Toggle("Transparent background", isOn: Binding(get: { state.appearance.isTransparent }, set: { value in
+                            if value != state.appearance.isTransparent { state.settingsActions.toggleTransparency() }
+                        }))
+                        .toggleStyle(DeepSwitchStyle(labelHidden: true)).fixedSize()
+                        .accessibilityLabel("Transparent background")
                     }
+                    .frame(height: 28)
+                    .disabled(appearance.isGlass)
                 }
                 if state.appearance.isGlass && !appearance.isGlass {
                     Text("Showing a solid background because of Accessibility settings or the macOS version.")
@@ -380,21 +387,25 @@ private struct DeepResetButton: View {
 }
 
 private struct DeepSwitchStyle: ToggleStyle {
+    var labelHidden = false
     func makeBody(configuration: Configuration) -> some View {
-        DeepSwitchBody(configuration: configuration)
+        DeepSwitchBody(configuration: configuration, labelHidden: labelHidden)
     }
 }
 
 private struct DeepSwitchBody: View {
     let configuration: ToggleStyleConfiguration
+    var labelHidden = false
     @Environment(\.surfaceAppearance) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button { configuration.isOn.toggle() } label: {
             HStack(spacing: 12) {
-                configuration.label.lineLimit(1).minimumScaleFactor(0.9)
-                Spacer(minLength: 0)
+                if !labelHidden {
+                    configuration.label.lineLimit(1).minimumScaleFactor(0.9)
+                    Spacer(minLength: 0)
+                }
                 Capsule().fill(appearance.primary.opacity(configuration.isOn ? 0.30 : 0.14))
                     .frame(width: 36, height: 21)
                     .overlay {
