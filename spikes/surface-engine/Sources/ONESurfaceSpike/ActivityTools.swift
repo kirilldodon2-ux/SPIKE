@@ -132,6 +132,10 @@ struct AmbientMediaSnapshot {
     var isMusicSource = false
     var independentlyRead = false
     var independentReadAt: TimeInterval? = nil
+    /// Cover bytes read directly from the player (Apple Music), decoded off main.
+    var embeddedCover: CoverImage? = nil
+    /// Cover URL reported by the player (Spotify); fetched only if enabled and needed.
+    var artworkURL: String? = nil
 
     static let idle = AmbientMediaSnapshot(state: .idle, title: "Shh…",
                                            subtitle: "Nothing playing",

@@ -2,7 +2,8 @@ import AppKit
 import CoreServices
 
 /// Independent, public Apple Events for the two installed music players. No
-/// background permission prompts, scripts, artwork downloads or app launches.
+/// background permission prompts, scripts or app launches. Apple Music cover bytes and
+/// Spotify's cover URL are read once per track; any download happens elsewhere, opt-out.
 @MainActor final class MusicPlayerAdapter {
     var onSnapshots: (([AmbientMediaSnapshot]) -> Void)?
     var onDiagnostic: ((String?) -> Void)?
@@ -127,12 +128,15 @@ enum MusicPlayerEvents {
         let progress: TrackProgress?
         let playing: Bool
         let readAt: TimeInterval
+        var cover: CoverImage? = nil
+        var artworkURL: String? = nil
         @MainActor var snapshot: AmbientMediaSnapshot {
             AmbientMediaSnapshot(state: playing ? .playing : .paused, title: title,
                 subtitle: artist, sourceName: player.name, artwork: nil,
                 sourceBundleIdentifier: player.rawValue, hasTrackMetadata: true,
                 canSkip: true, trackIdentifier: id, album: album, progress: progress, isMusicSource: true,
-                independentlyRead: true, independentReadAt: readAt)
+                independentlyRead: true, independentReadAt: readAt,
+                embeddedCover: cover, artworkURL: artworkURL)
         }
     }
     struct Reading: Sendable { var snapshots: [Track] = []; var diagnostic: String? }
@@ -195,18 +199,19 @@ enum MusicPlayerEvents {
            now - known.fullReadAt < ReadCache.fullReadInterval {
             // Same track and state: progress keeps extrapolating from its own sample clock.
             let refreshed = Track(player: player, id: cached.id, title: cached.title, artist: cached.artist,
-                album: cached.album, progress: cached.progress, playing: playing, readAt: now)
+                album: cached.album, progress: cached.progress, playing: playing, readAt: now,
+                cover: cached.cover, artworkURL: cached.artworkURL)
             cache.entries[player]?.track = refreshed
             return refreshed
         }
-        let track = try read(player, pid: pid, checkPermission: false)
+        let track = try read(player, pid: pid, checkPermission: false, previous: known.track)
         cache.entries[player]?.track = track
         cache.entries[player]?.fullReadAt = now
         return track
     }
 
     static func read(_ player: Player, pid: pid_t, includeProgress: Bool = true,
-                     checkPermission: Bool = true) throws -> Track? {
+                     checkPermission: Bool = true, previous: Track? = nil) throws -> Track? {
         guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == player.rawValue else { return nil }
         let address = NSAppleEventDescriptor(processIdentifier: pid)
         if checkPermission {
@@ -234,8 +239,36 @@ enum MusicPlayerEvents {
         // A source switching tracks mid-read cannot supply a mismatched target.
         let currentID = try get(property(player.idProperty, of: property(code("pTrk"))), address: address).stringValue
         guard currentID == id else { return nil }
+        // Cover data is read once per track, not on every 10 s progress refresh.
+        var cover = previous?.id == id ? previous?.cover : nil
+        var artworkURL = previous?.id == id ? previous?.artworkURL : nil
+        if previous?.id != id {
+            switch player {
+            case .spotify:
+                artworkURL = (try? get(property(code("aUrl"), of: track), address: address))?.stringValue
+            case .music:
+                if let raw = try? get(property(code("pRaw"), of: firstArtwork(of: track)), address: address),
+                   raw.data.count <= 8 * 1024 * 1024 {
+                    cover = CoverImage.decode(raw.data)
+                }
+            }
+        }
         return Track(player: player, id: id, title: title,
-            artist: artist, album: album, progress: progress, playing: playing, readAt: readAt)
+            artist: artist, album: album, progress: progress, playing: playing, readAt: readAt,
+            cover: cover, artworkURL: artworkURL)
+    }
+
+    /// `artwork 1 of <track>` in Apple Music's scripting dictionary.
+    static func firstArtwork(of track: NSAppleEventDescriptor) throws -> NSAppleEventDescriptor {
+        let record = NSAppleEventDescriptor.record()
+        record.setDescriptor(.init(typeCode: code("cArt")), forKeyword: AEKeyword(keyAEDesiredClass))
+        record.setDescriptor(.init(enumCode: OSType(formAbsolutePosition)), forKeyword: AEKeyword(keyAEKeyForm))
+        record.setDescriptor(.init(int32: 1), forKeyword: AEKeyword(keyAEKeyData))
+        record.setDescriptor(track, forKeyword: AEKeyword(keyAEContainer))
+        guard let result = record.coerce(toDescriptorType: typeObjectSpecifier) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(errAECoercionFail))
+        }
+        return result
     }
 
     private static func readProgress(_ player: Player, track: NSAppleEventDescriptor,
@@ -314,6 +347,8 @@ enum MusicPlayerEvents {
             precondition(state.coerce(toDescriptorType: typeEnumerated)?.enumCodeValue == code("kPSP"))
         }
         precondition(Player.spotify.commandClass == code("spfy") && Player.music.commandClass == code("hook"))
+        let artwork = try! firstArtwork(of: try! property(code("pTrk")))
+        precondition(try! property(code("pRaw"), of: artwork).descriptorType == typeObjectSpecifier)
         print("Music player descriptors passed: running-player object specifiers, state coercion and separate command suites; no events sent.")
     }
 }
