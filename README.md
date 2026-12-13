@@ -62,7 +62,7 @@ Every source that reports its position now gets a timeline with elapsed time and
 
 Playing music gets priority over browser media and incidental playback. The ASCII visual moves with the Mac's output audio and carries colours from the artwork into its own palette. When the audio is quiet, the visual is quiet too.
 
-![Now Playing with expanded header labels, artwork, track controls and the ASCII visual](docs/assets/spike-now-playing.png)
+![Now Playing on frosted glass: artwork, track and artist, controls, a timeline with elapsed time and duration, and the ASCII visual](docs/assets/spike-now-playing-timeline.png)
 
 ## A quick look at yourself
 
