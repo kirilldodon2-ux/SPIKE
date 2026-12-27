@@ -13,6 +13,7 @@ These nine images were supplied and selected by the project owner for the SPIKE 
 | spike-colour-sand.png | Collapsed sand appearance |
 | spike-mirror.png | Running Mirror in its recording view |
 | spike-deep-design.png | Design mockup that guided Deep SPIKE; not a runtime screenshot |
+| spike-now-playing-timeline.png | Running Now Playing with the timeline, supplied by the owner on 2026-12-13 |
 
 The project's MIT code/documentation licence does not grant rights to third-party album artwork or other media visible within the screenshots. Those works remain with their respective owners. The images document SPIKE's interface; they do not imply endorsement by the artists, music services or Apple. Branding/assets review remains separate before public publication.
 
