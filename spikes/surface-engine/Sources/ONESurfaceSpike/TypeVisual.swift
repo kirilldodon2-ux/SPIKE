@@ -10,11 +10,15 @@ struct VisualPulse {
     var weight: Float = 0.5
     var time: Float = 0
     var dt: Float = 0
+    /// Moment of the song in seconds; nil while the player gives no position.
+    var position: TimeInterval?
 
     func level(_ band: Int) -> Float { levels[band % levels.count] }
 }
 
 private let side: CGFloat = 280
+/// The cover's corner in composition units: the letter visuals fill the same rounded frame.
+private let frameCorner = side * SurfaceLayout.mediaTileCornerRadius / SurfaceLayout.mediaTileSize
 
 /// Stable per-index randomness: a composition must not flicker between frames.
 private func noise(_ n: Int) -> Float {
@@ -33,6 +37,7 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
     private struct Key: Hashable { let letter: Character; let weight: Int; let width: Int }
     private struct Shape { let path: CGPath; let aspect: CGFloat }
     private var cache: [Key: Shape?] = [:]
+    private var cuts: [Key: [Shape]] = [:]
     private static let weights: [NSFont.Weight] = [.ultraLight, .light, .regular, .semibold, .bold, .heavy, .black]
     private static let widths: [CGFloat] = [-0.5, -0.35, -0.2, 0, 0.2, 0.35]
     /// A bare stem stretched to a cell is only a rectangle; the monospaced cut has serifs.
@@ -76,7 +81,12 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
     func path(_ letter: Character, weight: Float, filling box: CGRect) -> CGPath? {
         guard box.width > 0.5, box.height > 0.5 else { return nil }
         let step = min(6, max(0, Int((weight * 6).rounded()))), wanted = box.width / box.height
-        let best = Self.widths.indices.compactMap { shape(letter, weight: step, width: $0) }
+        let key = Key(letter: letter, weight: step, width: -1)
+        if cuts[key] == nil {
+            if cuts.count > 250 { cuts.removeAll(keepingCapacity: true) }
+            cuts[key] = Self.widths.indices.compactMap { shape(letter, weight: step, width: $0) }
+        }
+        let best = cuts[key]!
             .min { abs(log($0.aspect / wanted)) < abs(log($1.aspect / wanted)) }
         var place = CGAffineTransform(translationX: box.minX, y: box.minY).scaledBy(x: box.width, y: box.height)
         return best?.path.copy(using: &place)
@@ -96,33 +106,72 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
 
 /// Every letter fills its cell. Loud bands widen their letters and squeeze the neighbours; a hit inflates one.
 @MainActor final class PressComposition: TypeComposition {
-    private struct Row { let letters: [Character]; let height: Float; let band: Int }
-    private let rows: [Row]
+    fileprivate struct Row { let letters: [Character]; let height: Float; let band: Int; var continues = false }
+    fileprivate let rows: [Row]
     private let seed: Int
     private var swell: [[Float]], widths: [[Float]], heights: [Float]
     private var hits = 0
+    /// Sung words. The cover's own words stay; a sung one pushes in between them and leaves with the voice.
+    var lyrics: LyricsTimeline?
+    private let voicePlace: Int
+    /// With a long title the album row makes room while words are sung; seven rows would be slivers.
+    fileprivate let yielding: Int?
+    private var voice = Voice()
+    private struct Voice {
+        var index: Int?, letters: [Character] = [], widths: [Float] = []
+        var height: Float = 0, age: Float = 0, silence: Float = 1
+    }
 
     init(_ track: VisualTrack, seed: Int) {
         self.seed = seed
         let longest = max(6, min(11, (track.title.count + 2) / 3))
         // One or two letters alone would fill the square and never move: repeat them against each other.
-        let title = track.title.count < 3 ? (1...3).map { String(repeating: track.title, count: $0) }
-            : Array(VisualTrack.lines(track.title, limit: longest).prefix(4))
+        let title = track.title.count < 3 ? (1...3).map { (text: String(repeating: track.title, count: $0), continues: false) }
+            : Array(VisualTrack.pieces(track.title, limit: longest).prefix(4))
         var rows = title.enumerated().map {
-            Row(letters: Array($1), height: 1, band: 1 + $0 * 4)
+            Row(letters: Array($1.text), height: 1, band: 1 + $0 * 4, continues: $1.continues)
         }
-        let place = Int(noise(seed) * Float(rows.count + 1))
+        /// Artist and album go between words, never inside a title word cut into two rows.
+        func gap(from wanted: Int) -> Int {
+            (wanted..<rows.count).first { !rows[$0].continues } ?? rows.count
+        }
+        let place = gap(from: Int(noise(seed) * Float(rows.count + 1)))
         if let artist = VisualTrack.lines(track.artist, limit: 14).first {
             rows.insert(Row(letters: Array(artist), height: 0.5, band: 13), at: place)
         }
+        var yielding: Int?
         if let album = VisualTrack.lines(track.album, limit: 14).first {
             let after = place + 1 + Int(noise(seed + 5) * Float(rows.count))
-            rows.insert(Row(letters: Array(album), height: 0.28, band: 20), at: after % (rows.count + 1))
+            var spot = gap(from: after % (rows.count + 1))
+            // The first and the last row carry the frame's corners, so a row that leaves stands between them.
+            if rows.count > 3, let inner = (1..<rows.count).filter({ !rows[$0].continues }).min(by: { abs($0 - spot) < abs($1 - spot) }) {
+                spot = inner
+                yielding = inner
+            }
+            rows.insert(Row(letters: Array(album), height: 0.28, band: 20), at: spot)
         }
+        self.yielding = yielding
         self.rows = rows
+        // Between two rows when possible: the first and the last one carry the frame's corners.
+        voicePlace = max(1, gap(from: rows.count / 2))
         swell = rows.map { $0.letters.map { _ in 0 } }
         widths = rows.map { $0.letters.map { _ in 1 } }
         heights = rows.map(\.height)
+    }
+
+    /// The block fills the same rounded frame as the cover. A bare letter would lose its corner to
+    /// the curve, so the four corner letters always stand on a cover colour that draws the curve.
+    private func isCorner(_ row: Int, _ index: Int) -> Bool {
+        (row == 0 || row == rows.count - 1) && (index == 0 || index == rows[row].letters.count - 1)
+    }
+
+    /// Room for a letter on a corner plate, clear of the curve.
+    private func cornerBox(_ cell: CGRect, first: Bool, last: Bool) -> CGRect {
+        let radius = 1.2 * frameCorner
+        let dy = min(6, cell.height * 0.12), plain = min(5, cell.width * 0.12)
+        let curve = min(cell.width * 0.4, radius - (radius * radius - (radius - dy) * (radius - dy)).squareRoot())
+        let left = first ? curve : plain, right = last ? curve : plain
+        return CGRect(x: cell.minX + left, y: cell.minY + dy, width: cell.width - left - right, height: cell.height - 2 * dy)
     }
 
     private func band(_ row: Int, _ index: Int) -> Int {
@@ -148,43 +197,105 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
                 let natural = Float(shapes.aspect(rows[row].letters[index]) ?? 0.4)
                 let sway = 0.32 * sin(pulse.time * (0.35 + 0.1 * Float(row)) + Float(index) * 1.7 + Float(row) * 2.1)
                 let open = max(0.16, 0.42 + sway + 1.5 * pulse.level(band(row, index)) + swell[row][index])
-                approach(&widths[row][index], pow(max(0.25, natural), 0.7) * open, release: 7)
+                var target = pow(max(0.25, natural), 0.7) * open
+                if isCorner(row, index) { target = max(target, 0.15 * widths[row].reduce(0, +)) }
+                approach(&widths[row][index], target, release: 7)
             }
             let level = (0..<5).map { pulse.level(min(27, max(0, rows[row].band - 1 + $0))) }.max()!
             let breathe = 0.28 * sin(pulse.time * 0.27 + Float(row) * 1.9)
             // The two small rows keep a readable minimum; only the title may be squeezed flat.
-            let floor: Float = rows[row].height < 1 ? 0.75 : 0.25
+            let floor: Float = rows[row].height < 1 ? 0.75 : yielding == nil ? 0.25 : 0.55
             approach(&heights[row], rows[row].height * max(floor, 0.5 + breathe + 1.3 * level + peak * 0.55), release: 6)
         }
 
-        let gap: CGFloat = 4, margin: CGFloat = 12
-        let height = side - 2 * margin - gap * CGFloat(rows.count - 1), total = CGFloat(heights.reduce(0, +))
-        var top = side - margin
-        for row in rows.indices {
-            let letters = rows[row].letters, rowHeight = height * CGFloat(heights[row]) / total
+        listen(pulse)
+
+        let gap: CGFloat = 4, sings = min(1, max(0, voice.height))
+        func share(_ row: Int) -> Float { row == yielding ? 1 - sings : 1 }
+        let shown = rows.indices.map { heights[$0] * share($0) }, base = shown.reduce(0, +)
+        // At full size a sung word takes a little more than half of the square, with many rows a half.
+        let spoken = voice.height > 0.01 ? base * (yielding == nil ? 1.25 : 1) * voice.height : 0
+        let gaps = rows.indices.dropLast().reduce(Float(0)) { $0 + share($1) } + min(1, voice.height * 4)
+        let height = side - gap * CGFloat(gaps), total = CGFloat(base + spoken)
+        var top = side
+        for row in 0...rows.count {
+            if row == voicePlace, spoken > 0 {
+                let rowHeight = height * CGFloat(spoken) / total
+                top -= rowHeight
+                drawVoice(in: CGRect(x: 0, y: top, width: side, height: rowHeight), context, pulse, ink)
+                top -= gap * CGFloat(min(1, voice.height * 4))
+            }
+            guard row < rows.count else { break }
+            let letters = rows[row].letters, rowHeight = height * CGFloat(shown[row]) / total
             top -= rowHeight
-            let width = side - 2 * margin - gap * CGFloat(letters.count - 1)
+            defer { top -= gap * CGFloat(share(row)) }
+            guard rowHeight > 1 else { continue }
+            let width = side - gap * CGFloat(letters.count - 1)
             let sum = CGFloat(letters.indices.reduce(Float(0)) { $0 + (letters[$1] == " " ? space : widths[row][$1]) })
-            var x = margin
+            var x: CGFloat = 0
             for index in letters.indices {
                 let blank = letters[index] == " "
                 let cell = CGRect(x: x, y: top, width: width * CGFloat(blank ? space : widths[row][index]) / sum, height: rowHeight)
                 x = cell.maxX + gap
                 if blank { continue }
                 let level = pulse.level(band(row, index)), pick = noise(seed + row * 31 + index * 7)
-                let hot = swell[row][index] > 0.5
-                if hot || pick < 0.2 {
+                let hot = swell[row][index] > 0.5, corner = isCorner(row, index)
+                if hot || corner || pick < 0.2 {
                     let color = pick < 0.09 || (hot && pick > 0.6) ? ink.accent : ink.main
                     context.setFillColor(cgColor(color))
                     context.fill(cell.insetBy(dx: -1, dy: -1))
                     fill(letters[index], weight: 0.55 + 0.45 * level,
-                         in: cell.insetBy(dx: min(5, cell.width * 0.12), dy: min(5, cell.height * 0.12)),
+                         in: corner ? cornerBox(cell, first: index == 0, last: index == letters.count - 1)
+                            : cell.insetBy(dx: min(5, cell.width * 0.12), dy: min(5, cell.height * 0.12)),
                          cgColor(VisualInk.contrasting(with: color)), context)
                 } else {
                     fill(letters[index], weight: 0.28 + 0.8 * level, in: cell, cgColor(ink.ink), context)
                 }
             }
-            top -= gap
+        }
+    }
+
+    private func listen(_ pulse: VisualPulse) {
+        let current = pulse.position.flatMap { position in lyrics?.index(at: position) }
+        if let current, let lyrics {
+            if current != voice.index {
+                voice.index = current
+                voice.age = 0
+                voice.letters = Array(lyrics.words[current].text.prefix(16))
+                voice.widths = voice.letters.map { _ in 0.02 }
+            }
+            voice.silence = 0
+        } else { voice.silence += pulse.dt }
+        voice.age += pulse.dt
+        // A breath between two lines keeps the last word; only a real pause gives the square back.
+        let sung = voice.silence < 0.45 && !voice.letters.isEmpty
+        voice.height += ((sung ? 1 : 0) - voice.height) * (1 - exp(-pulse.dt * (sung ? 16 : 5)))
+        if !sung, voice.height < 0.01 { voice = Voice() }
+        for index in voice.letters.indices {
+            let natural = pow(max(0.35, Float(LetterShapes.shared.aspect(voice.letters[index]) ?? 0.4)), 0.7)
+            // Letters open one after another, fast enough for a short word.
+            let open = min(1, max(0, (voice.age - Float(index) * 0.018) / 0.08))
+            let target = open * natural * (0.5 + 1.1 * pulse.level(voiceBand(index)))
+            voice.widths[index] += (target - voice.widths[index]) * (1 - exp(-pulse.dt * 30))
+        }
+    }
+
+    private func voiceBand(_ index: Int) -> Int { 3 + index * 22 / max(1, voice.letters.count) }
+
+    /// Sung words always sit on a cover colour, the two in turn: the eye tells them from the title.
+    private func drawVoice(in area: CGRect, _ context: CGContext, _ pulse: VisualPulse, _ ink: VisualInk) {
+        let color = (voice.index ?? 0) % 2 == 0 ? ink.main : ink.accent
+        context.setFillColor(cgColor(color))
+        context.fill(area.insetBy(dx: -1, dy: -1))
+        let letters = voice.letters, gap: CGFloat = 4
+        let box = area.insetBy(dx: 9, dy: min(6, area.height * 0.12)), sum = CGFloat(voice.widths.reduce(0, +))
+        guard sum > 0.001 else { return }
+        var x = box.minX
+        for index in letters.indices {
+            let width = (box.width - gap * CGFloat(letters.count - 1)) * CGFloat(voice.widths[index]) / sum
+            fill(letters[index], weight: 0.6 + 0.4 * pulse.level(voiceBand(index)),
+                 in: CGRect(x: x, y: box.minY, width: width, height: box.height), cgColor(VisualInk.contrasting(with: color)), context)
+            x += width + gap
         }
     }
 }
@@ -230,7 +341,7 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
             bodies[i].velocity += SIMD2(sin(pulse.time * 0.7 + phase * 1.3), cos(pulse.time * 0.6 + phase * 2.1))
                 * 130 * pulse.dt * (light + 0.1)
         }
-        let steps = 5, dt = pulse.dt / Float(steps), edge = Float(side)
+        let steps = 5, dt = pulse.dt / Float(steps), edge = Float(side), corner = Float(frameCorner)
         for _ in 0..<steps {
             for i in bodies.indices {
                 var body = bodies[i]
@@ -239,7 +350,8 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
                 body.spin *= exp(-dt * 2.2)
                 body.position += body.velocity * dt
                 body.angle += (body.spin - sin(body.angle) * 1.1) * dt
-                let radius = body.size * 0.46
+                // A turned letter reaches further than its half height; a plate adds its border.
+                let radius = min(edge * 0.3, body.size * 0.52 + (body.plate ? 6 : 0))
                 if body.position.y < radius {
                     body.position.y = radius
                     if body.velocity.y < 0 { body.velocity.y *= -0.28 }
@@ -249,6 +361,10 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
                 if body.position.y > edge - radius { body.position.y = edge - radius; body.velocity.y = -abs(body.velocity.y) * 0.4 }
                 if body.position.x < radius { body.position.x = radius; body.velocity.x = abs(body.velocity.x) * 0.5 }
                 if body.position.x > edge - radius { body.position.x = edge - radius; body.velocity.x = -abs(body.velocity.x) * 0.5 }
+                // Small letters slide along the frame's rounded corners instead of being cut by them.
+                let middle = SIMD2(min(max(body.position.x, corner), edge - corner), min(max(body.position.y, corner), edge - corner))
+                let out = body.position - middle, distance = (out * out).sum().squareRoot(), room = max(0, corner - radius)
+                if radius < corner, out.x != 0, out.y != 0, distance > room { body.position = middle + out / distance * room }
                 bodies[i] = body
             }
             for i in bodies.indices.dropLast() {
@@ -394,20 +510,21 @@ private func cgColor(_ rgb: SIMD3<Float>) -> CGColor {
         }
         context.restoreGState()
 
+        // The spine is one side of the frame: full height, with the frame's own corners.
         let margin: CGFloat = 14, atLeft = cut(.spine) % 2 == 0, breadth: CGFloat = [34, 46, 26][cut(.spine) % 3]
-        let spine = cut(.spine) % 3 == 1 ? ink.accent : ink.ink, length = (side - 2 * margin) * arrival(.spine)
+        let spine = cut(.spine) % 3 == 1 ? ink.accent : ink.ink, length = side * arrival(.spine)
         context.saveGState()
-        context.translateBy(x: (atLeft ? margin : side - margin - breadth) + breadth, y: margin)
+        context.translateBy(x: atLeft ? breadth : side, y: 0)
         context.rotate(by: .pi / 2)
         context.setFillColor(cgColor(spine))
         context.fill(CGRect(x: 0, y: 0, width: length, height: breadth))
         if length > 60 {
-            set(artist, in: CGRect(x: 7, y: 6, width: length - 14, height: breadth - 12),
+            set(artist, in: CGRect(x: 18, y: 6, width: length - 36, height: breadth - 12),
                 color: VisualInk.contrasting(with: spine), band: 6, bounce: 0, pulse, context)
         }
         context.restoreGState()
 
-        let left = atLeft ? margin + breadth + 8 : margin, width = side - 2 * margin - breadth - 8
+        let left = atLeft ? breadth + 10 : margin, width = side - margin - breadth - 10
         let height: CGFloat = [70, 112, 48, 90][cut(.word) % 4]
         let base = min([30, 92, 200, 150][cut(.word) / 4 % 4], side - margin - height)
         set(title[cut(.word) % title.count], in: CGRect(x: left, y: base, width: width * arrival(.word), height: height),
@@ -468,17 +585,22 @@ final class TypeStageView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
+        // Flat sRGB colours: the display's deep format would only double the drawing work.
+        layer?.contentsFormat = .RGBA8Uint
     }
     required init?(coder: NSCoder) { nil }
     override var isOpaque: Bool { false }
 
-    func configure(controller: AudioVisualController, style: VisualStyle, track: VisualTrack, ink: VisualInk, running: Bool) {
+    func configure(controller: AudioVisualController, style: VisualStyle, track: VisualTrack, ink: VisualInk,
+                   lyrics: LyricsTimeline? = nil, running: Bool) {
         self.controller = controller
         if style != self.style || track != self.track || current == nil {
             current = composition(style, track)
             self.style = style
             self.track = track
         }
+        // Words join the running layout, so a late answer never restarts it.
+        (current as? PressComposition)?.lyrics = lyrics
         if ink != self.ink { self.ink = ink; needsDisplay = true }
         if running != self.running { self.running = running; previous = 0; reconcile() }
     }
@@ -501,6 +623,7 @@ final class TypeStageView: NSView {
         let time = ProcessInfo.processInfo.systemUptime
         let dt = Float(previous == 0 ? 1.0 / 30 : min(1.0 / 20, max(0.001, time - previous)))
         previous = time
+        pulse.position = controller.clock.position(at: time)
         advance(controller.frame.fresh(at: time), strength: controller.strength, dt: dt)
     }
 
@@ -530,10 +653,14 @@ final class TypeStageView: NSView {
         guard !empty, let current, let ink else { return }
         context.saveGState()
         context.scaleBy(x: size.width / side, y: size.height / side)
-        context.setAlpha(CGFloat(presence.value))
-        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        // The extra layer is only for fading as one picture; most of the time nothing fades.
+        let fades = presence.value < 0.995
+        if fades {
+            context.setAlpha(CGFloat(presence.value))
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
         current.draw(in: context, pulse: pulse, ink: ink)
-        context.endTransparencyLayer()
+        if fades { context.endTransparencyLayer() }
         context.restoreGState()
     }
 }
@@ -544,10 +671,12 @@ struct TypeCanvas: NSViewRepresentable {
     let style: VisualStyle
     let track: VisualTrack
     let ink: VisualInk
+    var lyrics: LyricsTimeline? = nil
 
     func makeNSView(context: Context) -> TypeStageView { TypeStageView(frame: .zero) }
     func updateNSView(_ view: TypeStageView, context: Context) {
-        view.configure(controller: controller, style: style, track: track, ink: ink, running: active && controller.enabled)
+        view.configure(controller: controller, style: style, track: track, ink: ink,
+                       lyrics: lyrics, running: active && controller.enabled)
     }
     static func dismantleNSView(_ view: TypeStageView, coordinator: ()) { view.stop() }
 }
@@ -559,7 +688,7 @@ struct TypeCanvas: NSViewRepresentable {
                   VisualTrack(title: "夜に駆ける", artist: "YOASOBI", album: "THE BOOK")!,
                   VisualTrack(title: "A Very Long Title That Goes On And On Without Mercy", artist: "Longest Ensemble Name Ever", album: "")!]
     let cover = ArtworkPalette(primary: .zero, secondary: .zero, cover: (SIMD3(0.98, 0.91, 0.04), SIMD3(0.93, 0.3, 0.4)))
-    let ink = VisualInk(appearance: SurfaceAppearance(backgroundRGB: SIMD3(repeating: 1)), darkScheme: false, palette: cover)
+    let ink = VisualInk(appearance: SurfaceAppearance(backgroundRGB: SIMD3(repeating: 1)), palette: cover)
     func frame(_ index: Int, bass: Bool, energy: Float) -> VisualAudioFrame {
         var frame = VisualAudioFrame()
         frame.energy = energy
@@ -604,5 +733,67 @@ struct TypeCanvas: NSViewRepresentable {
             }
         }
     }
+    checkSungWords(savingTo: folder)
     print(String(format: "Letter visual checks passed: silence empty, ink on 4 titles × 3 styles, heavy ≠ airy, pause clears; slowest frame %.1f ms", slowest * 1000))
+}
+
+/// Words follow the player's position; before, between and after them Press must be exactly Press.
+@MainActor private func checkSungWords(savingTo folder: URL?) {
+    let track = VisualTrack(title: "Paper Moon", artist: "Nobody", album: "Test")!
+    let song = LyricsTimeline(lrc: "[00:01.00]Paper moon wonderfully\n[00:06.00]")!
+    let ink = VisualInk(appearance: SurfaceAppearance(backgroundRGB: SIMD3(repeating: 1)),
+        palette: ArtworkPalette(primary: .zero, secondary: .zero, cover: (SIMD3(0.98, 0.91, 0.04), SIMD3(0.93, 0.3, 0.4))))
+    func run(_ composition: any TypeComposition, at position: TimeInterval?, name: String? = nil) -> [UInt8] {
+        let context = CGContext(data: nil, width: 280, height: 280, bitsPerComponent: 8, bytesPerRow: 1120,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        var pulse = VisualPulse()
+        pulse.levels = (0..<28).map { 0.4 + 0.3 * noise($0) }
+        pulse.dt = 1.0 / 30
+        pulse.position = position
+        for _ in 0..<12 { context.clear(CGRect(x: 0, y: 0, width: 280, height: 280)); composition.draw(in: context, pulse: pulse, ink: ink) }
+        if let folder, let name, let image = context.makeImage() {
+            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                .write(to: folder.appendingPathComponent("lyrics-\(name).png"))
+        }
+        return Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: 280 * 1120))
+    }
+    for title in ["My Paperweight", "Unbelievableness", "Небрежность"] {
+        let cut = VisualTrack(title: title, artist: "Nobody", album: "Test Album")!
+        for seed in 0..<60 {
+            let rows = PressComposition(cut, seed: seed).rows
+            precondition(rows.count > 3 && rows.contains(where: \.continues))
+            for index in rows.indices where rows[index].continues {
+                precondition(index > 0 && rows[index - 1].height == 1, "A small row split a title word: \(title) \(seed)")
+            }
+        }
+    }
+    let long = VisualTrack(title: "Paper Shoe$ On The Moon Again", artist: "Nobody", album: "Test Album")!
+    for seed in 0..<60 {
+        let press = PressComposition(long, seed: seed)
+        guard let row = press.yielding else { preconditionFailure("A long title needs a row that makes room") }
+        precondition(row > 0 && row < press.rows.count - 1 && press.rows[row].height == 0.28, "Only an inner album row may leave")
+    }
+    let crowded = PressComposition(long, seed: 3)
+    crowded.lyrics = song
+    for step in 0..<3 { _ = run(crowded, at: 2, name: step == 2 ? "crowded" : nil) }
+    func sung(_ positions: [TimeInterval?], name: String? = nil) -> [UInt8] {
+        let composition = PressComposition(track, seed: 3)
+        composition.lyrics = song
+        var last: [UInt8] = []
+        for (index, position) in positions.enumerated() {
+            last = run(composition, at: position, name: index == positions.count - 1 ? name : nil)
+        }
+        return last
+    }
+    let press = run(PressComposition(track, seed: 3), at: nil)
+    for position in [nil, 0.2, 20] as [TimeInterval?] {
+        precondition(sung([position]) == press, "Without a sung word Press must stay exactly Press")
+    }
+    let pictures = song.words.enumerated().map { index, word in sung([(word.start + word.end) / 2], name: "\(index)") }
+    precondition(pictures.count == 3 && !pictures.contains(press) && pictures[0] != pictures[1], "Each word needs its own picture")
+    // After the voice the square belongs to the cover again: the same frames without words agree.
+    let quiet = PressComposition(track, seed: 3)
+    var expected: [UInt8] = []
+    for _ in 0..<8 { expected = run(quiet, at: nil) }
+    precondition(sung([1.1] + [TimeInterval?](repeating: 20, count: 7)) == expected, "A pause must give the square back")
 }

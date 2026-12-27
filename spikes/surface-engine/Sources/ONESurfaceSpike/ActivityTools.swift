@@ -776,7 +776,8 @@ private struct AmbientMediaView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if visual.enabled { AudioVisualStage(controller: visual, active: active, palette: controller.snapshot.visualPalette,
-                                                track: VisualTrack(controller.snapshot)) }
+                                                track: VisualTrack(controller.snapshot), song: LyricsQuery(controller.snapshot),
+                                                progress: controller.snapshot.progress) }
         }
     }
 

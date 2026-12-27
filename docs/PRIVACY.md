@@ -1,6 +1,6 @@
 # Data and permissions
 
-SPIKE's current application is local. It has no account, telemetry, cloud sync or application network upload. Source apps such as Spotify and the browser still operate independently and can use the network.
+SPIKE is local by default. It has no account, telemetry or cloud sync. One optional feature, Add lyrics, uses the network; it is off until you turn it on. Source apps such as Spotify and the browser still operate independently and can use the network.
 
 | Feature | Access | Data handling |
 | --- | --- | --- |
@@ -9,6 +9,7 @@ SPIKE's current application is local. It has no account, telemetry, cloud sync o
 | Video | Camera; microphone only for explicitly started recording | Local MOV with sound in the same folder; short click stops |
 | Audio visual | Combined output audio of the Mac | Bounded samples analysed in memory; no PCM/audio recording files or upload |
 | Music/Spotify priority and controls | Local Automation to the running source app | Track/state read; controls only through user actions; Music favourite through explicit click |
+| Add lyrics (off by default) | Network: lrclib.net | While Press is open, the current song's title, artist, album and length are sent to look up timed lyrics. Only songs from music players, never browser pages. Lyrics stay in memory until SPIKE quits |
 | Other Now Playing metadata | Fixed bundled offline Perl/helper experiment | Source/title/artist/artwork; disableable, undocumented system integration |
 | Personal image/settings | Selected local file and app preferences | Owned local identity copy and preferences outside the app bundle |
 

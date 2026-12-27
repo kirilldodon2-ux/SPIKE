@@ -172,7 +172,7 @@ fragment float4 flowASCII(FlowVertex in [[stage_in]],
 // Sand and Drops. SPIKE's own shaders; output is always premultiplied over a clear canvas.
 struct FieldUniforms {
     float4 clock;   // dt, seed, presence, pixels per point of a 140 pt stage / 2
-    float4 sound;   // energy, onset, reaction
+    float4 sound;   // energy, onset, reaction, corner radius of the stage
     float4 main;    // cover colour
     float4 accent;  // second cover colour
     float4 surface; // background estimate, ink polarity
@@ -181,6 +181,22 @@ struct FieldUniforms {
 };
 
 float fieldHash(float p) { p=fract(p*0.1031); p*=p+33.33; p*=p+p; return fract(p); }
+
+/// Distance to the stage's rounded frame, the same as the cover's; negative inside.
+float frameEdge(float2 p, constant FieldUniforms &u) {
+    float2 q=abs(p-0.5)-(0.5-u.sound.w);
+    return length(max(q,0.0))+min(max(q.x,q.y),0.0)-u.sound.w;
+}
+float2 frameOut(float2 p, constant FieldUniforms &u) {
+    const float e=0.002;
+    float2 way=float2(frameEdge(p+float2(e,0),u)-frameEdge(p-float2(e,0),u),
+                      frameEdge(p+float2(0,e),u)-frameEdge(p-float2(0,e),u));
+    return way/max(length(way),1e-5);
+}
+/// Everything outside is brought back to a line just inside the frame.
+float2 framed(float2 p, float inset, constant FieldUniforms &u) {
+    return p-frameOut(p,u)*max(frameEdge(p,u)+inset,0.0);
+}
 
 /// Cover hue kept, moved towards the ink only as far as the ratio needs.
 float3 fieldReadable(float3 color, constant FieldUniforms &u, float ratio) {
@@ -211,17 +227,27 @@ kernel void sandStep(device float4 *grains [[buffer(1)]], constant FieldUniforms
     float height=plate(grain.xy,u);
     float2 slope=float2(plate(grain.xy+float2(e,0),u)-plate(grain.xy-float2(e,0),u),
                         plate(grain.xy+float2(0,e),u)-plate(grain.xy-float2(0,e),u))/(2*e);
-    float2 pull=-height*slope/(dot(slope,slope)+6.0);
     float shake=(0.010*u.sound.x+0.05*onset)*saturate(abs(height))+0.004*onset+0.0008;
-    grain.xy+=pull*min(1.0,dt*7.0)+(float2(a,b)-0.5)*2.0*shake*sqrt(dt*30.0);
-    if (any(grain.xy<0.03) || any(grain.xy>0.97) || respawn<dt*0.25) grain.xy=0.04+0.92*float2(b,a);
-    grain.z=abs(height);
+    float2 jolt=(float2(a,b)-0.5)*2.0*shake*sqrt(dt*30.0);
+    if (respawn<dt*0.25) grain.xy=0.02+0.96*float2(b,a);
+    if (id%7==0) {
+        // One grain in seven is held by the lip of the plate, so the sand draws the frame itself;
+        // a hit throws it inwards and it creeps back.
+        float inset=0.012+0.09*onset*b*b;
+        grain.xy+=jolt-frameOut(grain.xy,u)*(frameEdge(grain.xy,u)+inset)*min(1.0,dt*(5.0+25.0*onset));
+        grain.z=0.12;
+    } else {
+        float2 pull=-height*slope/(dot(slope,slope)+6.0);
+        grain.xy+=pull*min(1.0,dt*7.0)+jolt;
+        grain.z=abs(height);
+    }
+    grain.xy=framed(grain.xy,0.012,u);
     grains[id]=grain;
 }
 
 struct SandVertex { float4 position [[position]]; float size [[point_size]]; float2 uv; float still; };
 SandVertex sandPoint(float4 grain, constant FieldUniforms &u, float size) {
-    float2 p=(grain.xy-0.5)*(1.0+u.sound.y*0.05)+0.5;
+    float2 p=framed((grain.xy-0.5)*(1.0+u.sound.y*0.05)+0.5,0.012,u);
     return {float4(p.x*2-1,1-p.y*2,0,1), max(1.0,size*u.clock.w), p, 1-saturate(grain.z*1.4)};
 }
 vertex SandVertex sandGlowVertex(uint id [[vertex_id]], device const float4 *grains [[buffer(1)]],
@@ -232,18 +258,21 @@ vertex SandVertex sandGrainVertex(uint id [[vertex_id]], device const float4 *gr
                                   constant FieldUniforms &u [[buffer(0)]]) {
     return sandPoint(grains[id],u,2.4+u.sound.y*0.8);
 }
+float frameMask(float4 position, constant FieldUniforms &u) {
+    return smoothstep(0.003,-0.003,frameEdge(position.xy/(280.0*u.clock.w),u));
+}
 float3 sandCover(float2 uv, constant FieldUniforms &u) {
     return mix(u.main.rgb,u.accent.rgb,saturate(uv.x*0.7+uv.y*0.3));
 }
 // The cover colour lies as a soft marker line; crisp grains on top contrast with SPIKE.
 fragment float4 sandGlow(SandVertex in [[stage_in]], float2 at [[point_coord]], constant FieldUniforms &u [[buffer(0)]]) {
-    float alpha=0.10*in.still*u.clock.z*smoothstep(0.5,0.0,length(at-0.5));
+    float alpha=0.10*in.still*u.clock.z*smoothstep(0.5,0.0,length(at-0.5))*frameMask(in.position,u);
     return float4(sandCover(in.uv,u)*alpha,alpha);
 }
 fragment float4 sandGrain(SandVertex in [[stage_in]], float2 at [[point_coord]], constant FieldUniforms &u [[buffer(0)]]) {
     float3 cover=sandCover(in.uv,u);
     float3 color=mix(mix(float3(u.surface.w),cover,0.22),fieldReadable(cover,u,2.2),saturate((1-in.still)*1.6));
-    float alpha=(0.22+0.72*in.still)*u.clock.z*smoothstep(0.5,0.35,length(at-0.5));
+    float alpha=(0.22+0.72*in.still)*u.clock.z*smoothstep(0.5,0.35,length(at-0.5))*frameMask(in.position,u);
     return float4(color*alpha,alpha);
 }
 
@@ -265,9 +294,9 @@ fragment float4 dropsFragment(FlowVertex in [[stage_in]], constant FieldUniforms
     float2 p=in.uv;
     const float e=0.004;
     float soft=0.0045/max(0.5,u.clock.w), distance=dropDistance(p,drops);
-    float2 inside=smoothstep(0.5,0.42,abs(p-0.5));
+    float inside=smoothstep(0.0,-0.08,frameEdge(p,u));
     float under=max(dropDistance(p-float2(0,0.018),drops),0.0);
-    float shadow=0.20*pow(saturate(1.0-under/0.05),2.0)*u.clock.z*inside.x*inside.y;
+    float shadow=0.20*pow(saturate(1.0-under/0.05),2.0)*u.clock.z*inside;
     float coverage=smoothstep(soft,-soft,distance)*u.clock.z;
     if (coverage <= 0.001) return float4(0,0,0,shadow);
     float2 slope=float2(dropDistance(p+float2(e,0),drops)-dropDistance(p-float2(e,0),drops),

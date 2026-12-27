@@ -398,6 +398,11 @@ extension VisualAudioWorker {
     @Published private(set) var diagnostic: String?
     @Published var strength: Float = 0.65 { didSet { defaults?.set(strength, forKey: Self.strengthKey) } }
     @Published var style = VisualStyle.flow { didSet { defaults?.set(style.rawValue, forKey: Self.styleKey) } }
+    /// Sung words inside Press. Off until the owner turns it on: it is SPIKE's only network feature.
+    @Published var addsLyrics = false { didSet { defaults?.set(addsLyrics, forKey: Self.lyricsKey) } }
+    @Published private(set) var lyrics: LyricsLoader.Answer?
+    private static let lyricsKey = "visual.lyrics"
+    private let lyricsLoader = LyricsLoader()
     private static let enabledKey = "visual.enabled", strengthKey = "visual.strength", styleKey = "visual.style"
     private let defaults: UserDefaults?
     private(set) var frame = VisualAudioFrame()
@@ -407,6 +412,8 @@ extension VisualAudioWorker {
     private var terminating = false
     private var generation = 0
     private var track: VisualTrack?
+    /// Read by the running visual on each frame; a new reading alone must not rebuild views.
+    private(set) var clock = SongClock()
 
     /// Without defaults nothing is read or stored: diagnostics and checks stay isolated.
     init(defaults: UserDefaults? = nil) {
@@ -417,8 +424,20 @@ extension VisualAudioWorker {
             let saved = defaults.float(forKey: Self.strengthKey)
             if saved.isFinite { strength = min(1, max(0, saved)) }
         }
+        addsLyrics = defaults.bool(forKey: Self.lyricsKey)
         if let saved = defaults.string(forKey: Self.styleKey).flatMap(VisualStyle.init) { style = saved }
     }
+
+    /// Runs inside the stage's task: another song, a collapse or the switch cancels it.
+    func findLyrics(for query: LyricsQuery?) async {
+        lyrics = query.flatMap(lyricsLoader.remembered)
+        guard let query, lyrics == nil else { return }
+        let answer = await lyricsLoader.answer(for: query)
+        if !Task.isCancelled { lyrics = answer }
+    }
+
+    /// Every reading counts, also while SPIKE is collapsed: the clock has to know each jump.
+    func notePosition(_ reading: SongClock.Reading) { clock.note(reading) }
 
     func noteTrack(_ next: VisualTrack?) {
         guard next != track else { return }

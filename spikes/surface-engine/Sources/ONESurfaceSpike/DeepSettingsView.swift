@@ -308,18 +308,12 @@ private struct DeepVisualSettings: View {
 
     private var controls: some View {
         DeepColumns {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: showsLyrics ? 2 : 12) {
                 Toggle("Audio-reactive visual", isOn: Binding(get: { controller.enabled }, set: { value in
                     if value != controller.enabled { controller.toggle() }
                 }))
                 .toggleStyle(DeepSwitchStyle())
-                if reduceMotion {
-                    status("Reduce Motion is on in macOS settings.")
-                } else if !showsMedia {
-                    status("Switch to Now Playing to preview.")
-                } else if let diagnostic = controller.diagnostic {
-                    status(diagnostic)
-                }
+                if showsLyrics { lyricsSwitch } else if let note { status(note) }
             }
         } right: {
             VStack(alignment: .leading, spacing: 7) {
@@ -330,7 +324,38 @@ private struct DeepVisualSettings: View {
                         .monospacedDigit().foregroundStyle(appearance.secondary)
                 }
                 Slider(value: $controller.strength, in: 0...1).accessibilityLabel("Visual intensity")
+                // The second switch takes the left column's free line, so the note moves here.
+                if showsLyrics, let note { status(note).lineLimit(1).minimumScaleFactor(0.8) }
             }
+        }
+    }
+
+    private var showsLyrics: Bool { controller.style == .press }
+
+    private var note: String? {
+        if reduceMotion { return "Reduce Motion is on in macOS settings." }
+        return showsMedia ? controller.diagnostic : "Switch to Now Playing to preview."
+    }
+
+    private var lyricsSwitch: some View {
+        Toggle(isOn: $controller.addsLyrics) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Add lyrics")
+                Text(lyricsNote).font(.system(size: 11)).foregroundStyle(appearance.secondary)
+            }
+        }
+        .toggleStyle(DeepSwitchStyle())
+        .disabled(!controller.enabled)
+        .help("Sends the track's title, artist, album and length to lrclib.net and shows the words it returns.")
+    }
+
+    /// Names the server even before the switch is on: this is SPIKE's only network request.
+    private var lyricsNote: String {
+        guard controller.addsLyrics, controller.enabled, showsMedia, !reduceMotion else { return "asks lrclib.net" }
+        return switch controller.lyrics {
+        case .missing: "none for this track"
+        case .failed: "no answer, will retry"
+        case .found, nil: "from lrclib.net"
         }
     }
 

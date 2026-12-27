@@ -430,15 +430,20 @@ struct AudioVisualStage: View {
     let active: Bool
     var palette: ArtworkPalette? = nil
     var track: VisualTrack? = nil
+    var song: LyricsQuery? = nil
+    var progress: TrackProgress? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surfaceAppearance) private var appearance
-    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         ZStack {
             if !appearance.needsClearCanvas { appearance.surface }
             if !reduceMotion { canvas }
         }
         .onChange(of: track, initial: true) { _, next in controller.noteTrack(next) }
+        .onChange(of: SongClock.Reading(track: track, progress: progress), initial: true) { _, next in
+            controller.notePosition(next)
+        }
+        .task(id: wantedSong) { await controller.findLyrics(for: wantedSong) }
         .frame(width: SurfaceLayout.mediaTileSize, height: SurfaceLayout.mediaTileSize)
         .clipShape(RoundedRectangle(cornerRadius: SurfaceLayout.mediaTileCornerRadius, style: .continuous))
         .surfaceInkLegibility()
@@ -451,10 +456,20 @@ struct AudioVisualStage: View {
         case .flow: ASCIIFlowCanvas(controller: controller, active: active, palette: palette)
         case .sand, .drops: FieldCanvas(controller: controller, active: active, style: style, ink: ink)
         case .press, .fall, .collage:
-            if let track { TypeCanvas(controller: controller, active: active, style: style, track: track, ink: ink) }
+            if let track {
+                TypeCanvas(controller: controller, active: active, style: style, track: track, ink: ink, lyrics: lyrics)
+            }
         }
     }
-    private var ink: VisualInk { VisualInk(appearance: appearance, darkScheme: colorScheme == .dark, palette: palette) }
+    /// Nothing is looked up unless the words would really be shown.
+    private var wantedSong: LyricsQuery? {
+        controller.addsLyrics && controller.style == .press && active && !reduceMotion ? song : nil
+    }
+    private var lyrics: LyricsTimeline? {
+        guard controller.addsLyrics, case .found(let timeline)? = controller.lyrics else { return nil }
+        return timeline
+    }
+    private var ink: VisualInk { VisualInk(appearance: appearance, palette: palette) }
 }
 
 private extension SurfaceAppearance {

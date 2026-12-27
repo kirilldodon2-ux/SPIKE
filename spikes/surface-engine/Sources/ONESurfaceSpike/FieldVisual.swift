@@ -11,6 +11,9 @@ private struct FieldUniforms {
     var figureB = SIMD4<Float>.zero
 }
 
+/// The cover's corner as a share of the stage: Sand and Drops live in the same rounded frame.
+private let frameCorner = Float(SurfaceLayout.mediaTileCornerRadius / SurfaceLayout.mediaTileSize)
+
 /// Chooses the plate figure from the strongest bands: low sound gives a simple figure, high sound a lattice.
 struct SandFigure {
     // Ordered from simple to intricate, one per spectrum band (n² + m² grows with pitch).
@@ -73,6 +76,11 @@ struct DropField {
             position[index] += velocity[index] * dt
             let margin = radius[index] + 0.03
             position[index] = SIMD2(min(1 - margin, max(margin, position[index].x)), min(1 - margin, max(margin, position[index].y)))
+            // A small drop follows the curve of the frame's corner instead of being cut by it.
+            let corner = frameCorner, room = corner - margin
+            let middle = SIMD2(min(max(position[index].x, corner), 1 - corner), min(max(position[index].y, corner), 1 - corner))
+            let out = position[index] - middle, distance = (out * out).sum().squareRoot()
+            if room > 0, distance > room { position[index] = middle + out / distance * room }
             let color = ink.main + (ink.accent - ink.main) * (order / 8)
             drops[index] = Drop(place: SIMD4(position[index].x, position[index].y, radius[index], level), color: SIMD4(color, 1))
         }
@@ -145,7 +153,7 @@ struct DropField {
         presence.update(energy: frame.energy, dt: dt)
         var uniforms = FieldUniforms()
         uniforms.clock = SIMD4(dt, Float(frameNumber % 997) / 30, presence.value, pixels / 280)
-        uniforms.sound = SIMD4(frame.energy, frame.onset * reaction, reaction, 0)
+        uniforms.sound = SIMD4(frame.energy, frame.onset * reaction, reaction, frameCorner)
         uniforms.main = SIMD4(ink.main, 1); uniforms.accent = SIMD4(ink.accent, 1)
         uniforms.surface = SIMD4(ink.background, ink.usesLightInk ? 1 : 0)
         if style == .drops { field.update(frame, hit: hit, reaction: reaction, ink: ink, dt: dt) }
@@ -299,7 +307,7 @@ struct FieldCanvas: NSViewRepresentable {
         }
         for style in [VisualStyle.sand, .drops] {
             for background: Float in [1, 0.1] {
-                let ink = VisualInk(appearance: SurfaceAppearance(backgroundRGB: SIMD3(repeating: background)), darkScheme: false, palette: cover)
+                let ink = VisualInk(appearance: SurfaceAppearance(backgroundRGB: SIMD3(repeating: background)), palette: cover)
                 func render(_ low: Bool, sounding: Int, silent: Int = 0) throws -> [UInt8] {
                     let renderer = try FieldRenderer(device: device, ink: ink)
                     renderer.style = style
@@ -318,6 +326,16 @@ struct FieldCanvas: NSViewRepresentable {
                     let seen = SIMD3(Float(low[i + 2]), Float(low[i + 1]), Float(low[i])) / 255 + ink.background * (1 - alpha)
                     if SurfaceAppearance.contrast(seen, ink.background) > 2 { readable += 1 }
                 }
+                // Outside the cover's rounded corner nothing may be drawn, and sand must trace that curve.
+                let corner = Int(frameCorner * Float(pixels))
+                var traced = 0
+                for y in 0..<corner { for x in 0..<corner {
+                    let away = (pow(Float(corner - x) - 0.5, 2) + pow(Float(corner - y) - 0.5, 2)).squareRoot() - Float(corner)
+                    let alpha = max(low[(y * pixels + x) * 4 + 3], high[(y * pixels + x) * 4 + 3])
+                    precondition(away < 1.5 || alpha == 0, "\(style) leaves the rounded frame at \(x),\(y)")
+                    if away > -8, alpha > 100 { traced += 1 }
+                } }
+                precondition(style != .sand || traced > 40, "Sand must draw the frame's corner: \(traced)")
                 precondition(clear > 8000, "\(style) must leave the surface visible: \(clear)")
                 precondition(readable > 500, "\(style) does not read on \(background): \(readable)")
                 precondition(changed > 1500, "Low and high sound look the same in \(style): \(changed)")
