@@ -1,6 +1,23 @@
 # SPIKE 0.1.0 — installation preview
 
-Public installation preview `v0.1.0-preview.7`, app version 0.1.0, build 7. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7).
+Public installation preview `v0.1.0-preview.8`, app version 0.1.0, build 8. SPIKE’s own code and documentation use MIT. [Download this preview](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.8).
+
+## Changed in preview.8 · press play
+
+- **Five new visuals.** Press, Fall and Collage are set from the track's own title, artist and album. Sand and Drops draw with the sound. Colours come from the cover. Flow stays exactly as it was. Choose one in Deep SPIKE → Visual; the choice, the switch and the intensity are remembered.
+- **Add lyrics.** A switch inside Press, off by default. The song opens with its cover information, then words appear one by one as they are sung. Timed lyrics come from [LRCLIB](https://lrclib.net); the current song's title, artist, album and length are sent there, only for music players and only while Press is open. Nothing is saved to disk. [Data and permissions](PRIVACY.md).
+- **The camera opens only by a click.** After Mirror closes, the next hover shows Now Playing instead of turning the camera on.
+- **Recordings are not cut.** Switching Spaces or displays no longer closes SPIKE while it records. If the camera disconnects, the clip is saved and the preview returns when the camera does.
+- **Every click counts.** Quick repeated next and previous clicks all reach Spotify and Music.
+- **Clear reasons, one click to fix.** If SPIKE cannot read or control the player, Now Playing says why and the message opens the right place. The media helper restarts by itself after a failure.
+- **Readable tinted glass.** Text, controls and visuals turn light or dark to match the tint. Clear glass is now plain glass: only Depth adds a veil, so text over a busy window can be harder to read at Depth 0.
+- **Remembers more.** The chosen display and the no-notch mode survive a relaunch.
+- **Lighter with the player open.** On the owner's M3 Pro, development builds went from about 40–55% of one core to 21–38%. The release build was not measured separately.
+
+### Known limits in preview.8
+
+- Lyrics depend on LRCLIB: some tracks have no timed words there. Word positions inside a line are estimated from the line's timing, and Spotify's tempo-matched mixes can put them slightly beside the voice.
+- The camera changes passed offscreen checks but have not been tried with a real camera being unplugged.
 
 ## Changed in preview.7 · fit and finish
 

@@ -7,7 +7,7 @@
   <p><strong>A little space on either side.</strong></p>
   <p>Music on the left. Mirror on the right.</p>
   <p>
-    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7">Download the preview</a> ·
+    <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.8">Download the preview</a> ·
     <a href="docs/INSTALL.md">First launch</a> ·
     <a href="docs/MANIFESTO.ru.md">Манифест · RU</a>
   </p>
@@ -22,15 +22,15 @@ https://github.com/user-attachments/assets/f63f63b8-74e8-4159-977b-9839b7b357a2
 
 <div align="center">
 
-**New · [preview.7 «fit and finish»](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7)** — on top of the ultimate 0.1.0 update<br>
-Liquid Glass your way · one gesture for settings · English UI · a timeline for every source
+**New · [preview.8 «press play»](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.8)** — every track gets its own look<br>
+Five new visuals · words as they are sung · colours from the cover · the camera opens only by a click
 
 </div>
 
 <table>
   <tr>
     <td width="33%" valign="top"><strong>Lives at the notch</strong><br>Hover to open, move away to tuck it back. No dock icon, no window to manage.</td>
-    <td width="33%" valign="top"><strong>Music you can look at</strong><br>Artwork, controls, a live timeline and an ASCII visual that breathes with your Mac’s sound.</td>
+    <td width="33%" valign="top"><strong>Music you can look at</strong><br>Artwork, controls, a live timeline and six visuals that move with your Mac’s sound.</td>
     <td width="33%" valign="top"><strong>A mirror in one click</strong><br>Click for a selfie, hold for video with sound. Files land on your Mac, nowhere else.</td>
   </tr>
   <tr>
@@ -60,9 +60,34 @@ See the current track, artwork and playback controls without leaving your work. 
 
 Every source that reports its position now gets a timeline with elapsed time and duration. With macOS Automation access, you can seek in Spotify and Apple Music right from it; browsers and other players show it read-only.
 
-Playing music gets priority over browser media and incidental playback. The ASCII visual moves with the Mac's output audio and carries colours from the artwork into its own palette. When the audio is quiet, the visual is quiet too.
+Playing music gets priority over browser media and incidental playback. The visual beside it moves with the Mac's output audio and takes its colours from the artwork. When the audio is quiet, the visual is quiet too.
 
 ![Now Playing on frosted glass: artwork, track and artist, controls, a timeline with elapsed time and duration, and the ASCII visual](docs/assets/spike-now-playing-timeline.png)
+
+## Six ways to see a song
+
+Pick one in **Deep SPIKE → Visual**. The letters are the track's own title, artist and album; the colours come from its cover; the movement comes from the sound.
+
+![Flow, Press, Fall, Collage, Sand and Drops reacting to three different tracks](docs/assets/spike-visuals.gif)
+
+- **Press** — the title set like a wood-type poster, every letter changing its weight and width with the music.
+- **Fall** — the same letters, loose, thrown up by the beat and left to land.
+- **Collage** — a cut-up record sleeve that rearranges itself.
+- **Sand** — grains on a vibrating plate. Low and high notes draw different figures.
+- **Drops** — liquid that splits and joins.
+- **Flow** — the original ASCII current, unchanged.
+
+| Press | Sand |
+| :---: | :---: |
+| ![Press setting the words of a long title on light Liquid Glass](docs/assets/spike-press-light.png) | ![Sand drawing its figure inside the cover's rounded frame](docs/assets/spike-sand.png) |
+
+### Words, as they are sung
+
+Turn on **Add lyrics** under Press. The song opens with its title, artist and album, then each word steps into the poster when it is sung. No timed words for a track? Press simply stays Press.
+
+![Press on White Flag, with the word being sung as the largest row](docs/assets/spike-press-lyrics.png)
+
+This is the one thing in SPIKE that uses the network, and it is off until you turn it on: the title, artist, album and length of the current song go to [LRCLIB](https://lrclib.net), a community lyrics database. Coverage and timing depend on what people have added there.
 
 ## A quick look at yourself
 
@@ -77,6 +102,10 @@ Photos and videos are saved on your Mac, to Desktop or a folder you choose. The 
 On macOS 26 and later SPIKE can wear Apple’s native Liquid Glass. Pick **Clear glass** for the see-through look or keep it frosted, add a **Tint** in the SPIKE colour, and set **Depth**, a soft veil that keeps text readable over busy or white windows. The glass holds its look everywhere: Now Playing, Mirror, settings, collapsed or open.
 
 ![SPIKE Now Playing on native Liquid Glass](docs/assets/spike-glass.png)
+
+Tint it dark and the text, the controls and the letters of the visual turn light with it.
+
+![Dark tinted Liquid Glass with its settings open below the player](docs/assets/spike-glass-dark.png)
 
 ## Make the little space yours
 
@@ -110,7 +139,7 @@ The artwork and personal image stay nearby. Hover to open; move away to return t
 
 ## Try SPIKE
 
-Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.7) and download **SPIKE-0.1.0-preview.7-arm64.dmg** under Assets.
+Open the [preview release](https://github.com/kirilldodon2-ux/SPIKE/releases/tag/v0.1.0-preview.8) and download **SPIKE-0.1.0-preview.8-arm64.dmg** under Assets.
 
 1. Open the DMG and drag **SPIKE.app** to **Applications**.
 2. Launch SPIKE from Applications.
@@ -139,7 +168,7 @@ The current screenshots show owner use and appearance choices. They are not a cl
 
 ## Local by design
 
-No SPIKE account, telemetry or cloud upload. Camera use is explicit, recordings stay local, and audio samples are analysed in memory without PCM files. macOS manages the permissions for each feature.
+No SPIKE account, telemetry or cloud upload. Camera use is explicit, recordings stay local, and audio samples are analysed in memory without PCM files. The only network request is the optional **Add lyrics** lookup, off by default; browser pages are never looked up. macOS manages the permissions for each feature.
 
 Some diagnostic errors can include media metadata. [Data and permissions](docs/PRIVACY.md).
 
