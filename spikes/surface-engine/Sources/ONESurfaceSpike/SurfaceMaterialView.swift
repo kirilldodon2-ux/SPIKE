@@ -23,11 +23,12 @@ struct SurfaceMaterialView: View {
                         .frame(width: geometry.size.width,
                                height: geometry.size.height + extensionHeight)
                         .glassEffect(glass(settings), in: shape)
-                        // Window-coloured veil: darker in Dark Mode, lighter in Light Mode,
-                        // so the adaptive ink keeps its contrast on busy wallpapers.
+                        // Window-coloured veil: darker in Dark Mode, lighter in Light Mode. Only the
+                        // user's Depth adds it. Clear glass stays plain glass with nothing under the
+                        // content: no patches, sheet or built-in veil (owner's decision, 2026-12-27).
                         .overlay {
-                            if settings.effectiveVeil > 0 {
-                                shape.fill(Color(nsColor: .windowBackgroundColor).opacity(settings.effectiveVeil))
+                            if settings.depth > 0 {
+                                shape.fill(Color(nsColor: .windowBackgroundColor).opacity(settings.depth))
                             }
                         }
                         .offset(y: -extensionHeight)

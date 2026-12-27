@@ -9,7 +9,7 @@ enum SurfaceContentMode: String, CaseIterable {
     var symbol: String { self == .media ? "waveform" : "camera" }
 }
 
-@MainActor private func selectSurfaceMode(_ mode: SurfaceContentMode, state: SurfaceState) {
+@MainActor func selectSurfaceMode(_ mode: SurfaceContentMode, state: SurfaceState) {
     guard state.contentMode != mode else { return }
     if state.contentMode == .mirror { state.mirror.deactivate() }
     state.contentMode = mode
@@ -133,6 +133,19 @@ struct AmbientMediaSnapshot {
     var independentlyRead = false
     var independentReadAt: TimeInterval? = nil
 
+    /// Everything a view shows, without the reading time that changes on every 1 s tick.
+    /// The palette always comes from the same cover as the artwork.
+    func looksSame(as other: AmbientMediaSnapshot) -> Bool {
+        state == other.state && title == other.title && subtitle == other.subtitle
+            && sourceName == other.sourceName && artwork === other.artwork
+            && (visualPalette == nil) == (other.visualPalette == nil)
+            && sourceBundleIdentifier == other.sourceBundleIdentifier
+            && hasTrackMetadata == other.hasTrackMetadata && metadataIsRetained == other.metadataIsRetained
+            && canSkip == other.canSkip && audioSourceBundleIdentifiers == other.audioSourceBundleIdentifiers
+            && trackIdentifier == other.trackIdentifier && album == other.album && progress == other.progress
+            && isMusicSource == other.isMusicSource && independentlyRead == other.independentlyRead
+    }
+
     static let idle = AmbientMediaSnapshot(state: .idle, title: "Shh…",
                                            subtitle: "Nothing playing",
                                            sourceName: nil, artwork: nil)
@@ -168,13 +181,20 @@ struct MediaLaunchTarget: Identifiable {
     @Published private(set) var snapshot = AmbientMediaSnapshot.unavailable
     @Published private(set) var launchTargets: [MediaLaunchTarget] = []
     @Published private(set) var experimentalMediaEnabled = !UserDefaults.standard.bool(forKey: "disableExperimentalMedia")
-    @Published private(set) var mediaDiagnostic: String?
-    @Published private(set) var sourceOpenDiagnostic: String?
+    /// The helper gave up after its restarts; the message in Now Playing starts it again.
+    @Published private(set) var helperStopped = false
+    /// Result of the last click, shown briefly.
+    @Published private(set) var notice: String?
     @Published private(set) var musicPriorityEnabled = !UserDefaults.standard.bool(forKey: "disableMusicPriority")
-    @Published private(set) var musicPriorityDiagnostic: String?
+    @Published private(set) var musicProblem: MusicPlayerEvents.Problem?
     let musicFavorites = MusicFavoritesController()
     private let audio = AudioActivityAdapter()
     private var media: SystemMediaAdapter?
+    private var helperRestarts = HelperRestartPolicy()
+    private var helperStartedAt: TimeInterval = 0
+    private var pendingHelperStart: DispatchWorkItem?
+    private var noticeExpiry: DispatchWorkItem?
+    private var publishedControls: [Bool] = []
     private var audioSnapshot = AmbientMediaSnapshot.unavailable
     private var mediaSnapshot = AmbientMediaSnapshot.unavailable
     private var selection = MediaSourceSelection()
@@ -189,7 +209,8 @@ struct MediaLaunchTarget: Identifiable {
     private var runningSourcesCache: Set<String>?
     private var workspaceObservers: [NSObjectProtocol] = []
 
-    init() {
+    init(observing: Bool = true) {
+        guard observing else { return }
         refreshLaunchTargets()
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -206,7 +227,11 @@ struct MediaLaunchTarget: Identifiable {
             self?.musicSnapshots = values
             self?.publish()
         }
-        musicPlayers.onDiagnostic = { [weak self] message in self?.musicPriorityDiagnostic = message }
+        musicPlayers.onProblem = { [weak self] problem in
+            guard let self, self.musicProblem != problem else { return }
+            self.musicProblem = problem
+        }
+        musicPlayers.onCommandFailure = { [weak self] message in self?.show(message) }
         if musicPriorityEnabled { musicPlayers.start() }
         if experimentalMediaEnabled { startMedia() }
     }
@@ -227,12 +252,58 @@ struct MediaLaunchTarget: Identifiable {
     func toggleMusicPriority() {
         musicPriorityEnabled.toggle()
         UserDefaults.standard.set(!musicPriorityEnabled, forKey: "disableMusicPriority")
-        musicPriorityDiagnostic = nil
+        musicProblem = nil
         if musicPriorityEnabled { musicPlayers.start() } else { musicPlayers.stop() }
         publish()
     }
 
     func requestMusicPermissions() { musicPlayers.requestPermissions() }
+
+    /// One actionable line for Now Playing. A problem the user cannot feel stays quiet: direct
+    /// player access matters only while nothing else controls the current track.
+    enum Attention: Equatable {
+        case helperStopped, music(MusicPlayerEvents.Problem)
+        var message: String {
+            switch self {
+            case .helperStopped: "Player data stopped. Click to restart"
+            case .music(let problem): problem.message
+            }
+        }
+    }
+    static func attention(helperStopped: Bool, problem: MusicPlayerEvents.Problem?,
+                          controlsTrack: Bool, silent: Bool) -> Attention? {
+        guard !controlsTrack else { return nil }
+        // The helper serves every player, so bring it back before asking for one permission.
+        if helperStopped { return .helperStopped }
+        // In silence a refused permission is a choice, not a fault to keep repeating.
+        guard !silent, let problem, problem.needsUser else { return nil }
+        return .music(problem)
+    }
+    var attention: Attention? {
+        Self.attention(helperStopped: helperStopped, problem: musicProblem, controlsTrack: hasTransport,
+                       silent: snapshot.state == .idle || snapshot.state == .audioIdle)
+    }
+
+    func resolve(_ attention: Attention) {
+        switch attention {
+        case .helperStopped: restartHelper()
+        case .music(.denied):
+            // macOS asks only once; after a refusal the switch lives in System Settings.
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                NSWorkspace.shared.open(url)
+            }
+        case .music(let problem):
+            if case .needsConsent(let player) = problem { musicPlayers.requestPermissions(for: player) }
+        }
+    }
+
+    private func show(_ message: String) {
+        notice = message
+        noticeExpiry?.cancel()
+        let task = DispatchWorkItem { [weak self] in self?.notice = nil }
+        noticeExpiry = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: task)
+    }
 
     var canSeek: Bool {
         snapshot.independentlyRead && !snapshot.metadataIsRetained
@@ -270,10 +341,9 @@ struct MediaLaunchTarget: Identifiable {
             guard intent.withLock({ $0 == token }), let self else { return }
             intent.withLock { $0 = nil }
             guard let updated else {
-                self.sourceOpenDiagnostic = "Couldn't seek the track"
+                self.show("Couldn't seek the track")
                 return
             }
-            self.sourceOpenDiagnostic = nil
             self.musicSnapshots.removeAll { $0.sourceBundleIdentifier == source }
             self.musicSnapshots.append(updated.snapshot)
             self.publish()
@@ -292,13 +362,16 @@ struct MediaLaunchTarget: Identifiable {
     func toggleExperimentalMedia() {
         experimentalMediaEnabled.toggle()
         UserDefaults.standard.set(!experimentalMediaEnabled, forKey: "disableExperimentalMedia")
+        pendingHelperStart?.cancel()
+        pendingHelperStart = nil
+        helperRestarts = HelperRestartPolicy()
         media?.stop()
         media = nil
         pendingMediaGap?.cancel()
         pendingMediaGap = nil
         pendingGapSnapshot = nil
         mediaSnapshot = .unavailable
-        mediaDiagnostic = nil
+        helperStopped = false
         if experimentalMediaEnabled { startMedia() }
         publish()
     }
@@ -308,13 +381,40 @@ struct MediaLaunchTarget: Identifiable {
         adapter.onSnapshot = { [weak self] value in
             self?.receiveMedia(value)
         }
-        adapter.onFailure = { [weak self] message in self?.mediaDiagnostic = message }
+        adapter.onFailure = { [weak self] _ in self?.helperFailed() }
+        adapter.onCommandFailure = { [weak self] message in self?.show(message) }
         media = adapter
-        adapter.start()
+        startHelper()
+    }
+
+    private func startHelper() {
+        helperStartedAt = ProcessInfo.processInfo.systemUptime
+        media?.start()
+    }
+
+    private func helperFailed() {
+        guard experimentalMediaEnabled, media != nil else { return }
+        let ran = ProcessInfo.processInfo.systemUptime - helperStartedAt
+        guard let delay = helperRestarts.nextDelay(afterRunning: ran) else {
+            helperStopped = true
+            return
+        }
+        let task = DispatchWorkItem { [weak self] in
+            self?.pendingHelperStart = nil
+            self?.startHelper()
+        }
+        pendingHelperStart?.cancel()
+        pendingHelperStart = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
+    }
+
+    private func restartHelper() {
+        helperStopped = false
+        helperRestarts = HelperRestartPolicy()
+        startHelper()
     }
 
     private func receiveMedia(_ value: AmbientMediaSnapshot) {
-        mediaDiagnostic = nil
         if MediaSourceSelection.isTransientGap(value, after: mediaSnapshot),
            let source = mediaSnapshot.sourceBundleIdentifier,
            NSRunningApplication.runningApplications(withBundleIdentifier: source).first != nil {
@@ -353,7 +453,15 @@ struct MediaLaunchTarget: Identifiable {
             || !next.independentlyRead || next.progress == nil {
             seekIntent.withLock { $0 = nil }
         }
-        snapshot = next
+        // Players are read every second. Redraw only for a visible change: a new reading time
+        // alone used to rebuild the views once a second, even while collapsed.
+        let changed = !next.looksSame(as: snapshot)
+        if changed { snapshot = next }
+        let controls = [hasTransport, canSeek]
+        if controls != publishedControls {
+            publishedControls = controls
+            if !changed { objectWillChange.send() }
+        }
         // The adapters deduplicate unchanged readings; expiry must also happen
         // when neither the helper nor the audio process list emits another update.
         if let deadline = selection.recheckDeadline {
@@ -370,6 +478,9 @@ struct MediaLaunchTarget: Identifiable {
         seekIntent.withLock { $0 = nil }
         pendingSelectionRecheck?.cancel()
         pendingSelectionRecheck = nil
+        pendingHelperStart?.cancel()
+        pendingHelperStart = nil
+        noticeExpiry?.cancel()
         media?.stop()
         musicPlayers.stop()
         audio.stop()
@@ -397,10 +508,9 @@ struct MediaLaunchTarget: Identifiable {
     }
 
     func openSource() {
-        sourceOpenDiagnostic = nil
         guard let id = snapshot.sourceBundleIdentifier,
               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            sourceOpenDiagnostic = "Couldn't find the source app"
+            show("Couldn't find the source app")
             return
         }
         // Open the owning app, never an inferred web URL or a different audio process.
@@ -411,7 +521,7 @@ struct MediaLaunchTarget: Identifiable {
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] _, error in
             guard let error else { return }
             let message = "Couldn't open the source: \(error.localizedDescription)"
-            Task { @MainActor in self?.sourceOpenDiagnostic = message }
+            Task { @MainActor in self?.show(message) }
         }
     }
 
@@ -565,14 +675,26 @@ private struct AmbientMediaView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            VStack(spacing: 2) {
-                MusicFavoriteDiagnostic(controller: controller.musicFavorites)
-                if let message = controller.sourceOpenDiagnostic ?? (controller.mediaDiagnostic == nil
-                    ? nil : "Player data unavailable · restart it from Settings → More") {
-                    Text(message).font(.system(size: 9)).foregroundStyle(appearance.secondary).surfaceInkLegibility()
-                }
-            }
+            MusicFavoriteDiagnostic(controller: controller.musicFavorites)
         }
+    }
+
+    private var hasStatus: Bool { controller.notice != nil || controller.attention != nil }
+
+    /// A failed click explains itself; a problem SPIKE can fix is a button that fixes it.
+    @ViewBuilder private var statusLine: some View {
+        if let notice = controller.notice {
+            statusText(notice)
+        } else if let attention = controller.attention {
+            Button { controller.resolve(attention) } label: { statusText(attention.message) }
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func statusText(_ message: String) -> some View {
+        Text(message).font(.system(size: 10)).lineLimit(2).minimumScaleFactor(0.85)
+            .foregroundStyle(appearance.secondary).surfaceInkLegibility()
+            .contentShape(Rectangle())
     }
 
     private var idleView: some View {
@@ -604,6 +726,7 @@ private struct AmbientMediaView: View {
                     }
                 }
             }
+            statusLine
         }
     }
 
@@ -643,7 +766,13 @@ private struct AmbientMediaView: View {
                     .buttonStyle(SurfaceButtonStyle())
                     .font(.system(size: 15))
                 }
-                progressRow.frame(height: 22)
+                // The row keeps its height, so a message never moves the buttons.
+                Group {
+                    if controller.notice != nil || (controller.snapshot.progress == nil && hasStatus) {
+                        statusLine.frame(maxWidth: .infinity, alignment: .leading)
+                    } else { progressRow }
+                }
+                .frame(height: 22)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if visual.enabled { AudioVisualStage(controller: visual, active: active, palette: controller.snapshot.visualPalette,
@@ -756,4 +885,39 @@ private struct SurfaceButtonBody: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
             .onHover { hovering = $0 }
     }
+}
+
+@MainActor func checkMediaRecovery() {
+    HelperRestartPolicy.check()
+    typealias Controller = AmbientMediaController
+    let denied = MusicPlayerEvents.Problem.denied(.spotify)
+    func attention(_ stopped: Bool, _ problem: MusicPlayerEvents.Problem?, controls: Bool = false,
+                   silent: Bool = false) -> Controller.Attention? {
+        Controller.attention(helperStopped: stopped, problem: problem, controlsTrack: controls, silent: silent)
+    }
+    precondition(attention(false, denied) == .music(denied) && attention(true, nil) == .helperStopped)
+    precondition(attention(true, denied) == .helperStopped, "The restart button must stay reachable")
+    precondition(attention(true, denied, controls: true) == nil, "A working player needs no warning")
+    precondition(attention(false, denied, silent: true) == nil)
+    precondition(attention(false, .unreadable(.music)) == nil, "One missed reading is not the user's problem")
+    func problem(_ code: Int) -> MusicPlayerEvents.Problem {
+        MusicPlayerEvents.problem(for: NSError(domain: NSOSStatusErrorDomain, code: code), player: .music)
+    }
+    precondition(problem(errAEEventNotPermitted) == .denied(.music)
+                 && problem(errAEEventWouldRequireUserConsent) == .needsConsent(.music)
+                 && problem(errAETimeout) == .unreadable(.music))
+    var first = AmbientMediaSnapshot(state: .playing, title: "A", artwork: NSImage())
+    first.independentReadAt = 1
+    var later = first
+    later.independentReadAt = 2
+    precondition(first.looksSame(as: later), "A new reading time alone must not redraw")
+    for change: (inout AmbientMediaSnapshot) -> Void in [
+        { $0.title = "B" }, { $0.state = .paused }, { $0.artwork = NSImage() }, { $0.trackIdentifier = "b" },
+        { $0.canSkip = true }, { $0.metadataIsRetained = true },
+        { $0.progress = TrackProgress(duration: 9, position: 1, sampledAt: 0, rate: 1) }] {
+        var next = first
+        change(&next)
+        precondition(!next.looksSame(as: first), "A visible change must redraw")
+    }
+    print("Media recovery checks passed: bounded helper restarts, actionable player problems, redraw only for visible changes.")
 }

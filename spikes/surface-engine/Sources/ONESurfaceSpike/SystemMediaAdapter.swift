@@ -4,7 +4,9 @@ import ImageIO
 /// Optional user-approved experiment. Fixed bundled helper, no shell or network.
 @MainActor final class SystemMediaAdapter: AmbientMediaAdapter {
     var onSnapshot: ((AmbientMediaSnapshot) -> Void)?
+    /// The helper itself stopped; one failed command does not mean that.
     var onFailure: ((String) -> Void)?
+    var onCommandFailure: ((String) -> Void)?
     var supportsTransport: Bool { process?.isRunning == true }
     private var process: Process?
     private var output: Pipe?
@@ -125,7 +127,7 @@ import ImageIO
             child.terminationHandler = { [weak self] child in
                 DispatchQueue.main.async {
                     self?.commands.removeAll { $0 === child }
-                    if child.terminationStatus != 0 { self?.onFailure?("The player didn't accept the command") }
+                    if child.terminationStatus != 0 { self?.onCommandFailure?("The player didn't accept the command. Try again") }
                 }
             }
             commands.append(child)
@@ -133,7 +135,30 @@ import ImageIO
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                 if child.isRunning { Self.terminate(child) }
             }
-        } catch { onFailure?("Couldn't send the command to the player") }
+        } catch { onCommandFailure?("Couldn't send the command to the player") }
+    }
+}
+
+/// Bounded restarts for the optional helper: SPIKE runs for days, one crash must not need the user.
+struct HelperRestartPolicy {
+    static let delays: [TimeInterval] = [2, 10, 60]
+    /// A run this long was healthy, so a later failure starts a new series.
+    static let healthyRun: TimeInterval = 120
+    private var used = 0
+
+    mutating func nextDelay(afterRunning duration: TimeInterval) -> TimeInterval? {
+        if duration >= Self.healthyRun { used = 0 }
+        guard used < Self.delays.count else { return nil }
+        defer { used += 1 }
+        return Self.delays[used]
+    }
+
+    static func check() {
+        var policy = HelperRestartPolicy()
+        precondition((0..<4).map { _ in policy.nextDelay(afterRunning: 1) } == [2, 10, 60, nil],
+                     "Helper restarts must be bounded")
+        precondition(policy.nextDelay(afterRunning: healthyRun) == 2 && policy.nextDelay(afterRunning: 1) == 10,
+                     "A long healthy run earns a new series")
     }
 }
 
@@ -192,6 +217,8 @@ private final class SystemMediaStreamDecoder: Sendable {
     // Each instance is private to one decoder and is accessed only on its queue.
     private final class State: @unchecked Sendable {
         var buffer = Data()
+        /// Leading bytes already searched: a cover arrives in many chunks, each read only once.
+        var searched = 0
         var previousEncoding: String?
         var previousCover: Cover?
         var spotifyCover: (key: SpotifyCoverKey, position: Double, cover: Cover)?
@@ -201,7 +228,7 @@ private final class SystemMediaStreamDecoder: Sendable {
             guard !data.isEmpty else { return .init(error: "The player data stream closed") }
             buffer.append(data)
             var result = Result()
-            while let end = buffer.firstIndex(of: 10) {
+            while let end = nextNewline() {
                 guard buffer.distance(from: buffer.startIndex, to: end) <= maximumLine else {
                     return .init(error: "The player response is too large")
                 }
@@ -209,10 +236,21 @@ private final class SystemMediaStreamDecoder: Sendable {
                     return .init(error: "Invalid player response")
                 }
                 buffer.removeSubrange(...end)
+                searched = 0
                 result.snapshots.append(sample)
             }
             guard buffer.count <= maximumLine else { return .init(error: "The player response is too large") }
             return result
+        }
+
+        private func nextNewline() -> Data.Index? {
+            let offset = buffer.withUnsafeBytes { bytes -> Int? in
+                guard let base = bytes.baseAddress, searched < bytes.count,
+                      let found = memchr(base + searched, 10, bytes.count - searched) else { return nil }
+                return UnsafeRawPointer(found) - base
+            }
+            if offset == nil { searched = buffer.count }
+            return offset.map { buffer.startIndex + $0 }
         }
 
         func decode(_ line: Data) -> Sample? {
@@ -342,6 +380,21 @@ private final class SystemMediaStreamDecoder: Sendable {
     precondition(burst.snapshots[0].cover!.image === burst.snapshots[1].cover!.image)
     precondition(burst.snapshots[1].snapshot().progress?.position == 42)
     precondition(burst.snapshots[1].snapshot().trackIdentifier == "item-1")
+    // A large cover arrives in pipe-sized chunks; line ends may fall anywhere, also on a chunk edge.
+    let large = packet(["bundleIdentifier": "test.player", "playing": true, "title": "Large",
+                        "padding": String(repeating: "x", count: 1_500_000)])
+    let chunked = SystemMediaStreamDecoder()
+    var wire = Data(), titles: [String?] = []
+    for part in [large, sample, large] { wire.append(part); wire.append(10) }
+    for size in [65_536, large.count + 1, 7_919] {
+        titles = []
+        for start in stride(from: 0, to: wire.count, by: size) {
+            let result = chunked.receive(wire[start..<min(wire.count, start + size)])
+            precondition(result.error == nil)
+            titles += result.snapshots.map(\.title)
+        }
+        precondition(titles == ["Large", "Track", "Large"], "Chunk edges must not lose or merge messages")
+    }
     // Observed Spotify transition: two new content IDs arrive without artwork
     // before the same cover returns. Keep one image without rewriting IDs.
     let spotify = SystemMediaStreamDecoder()

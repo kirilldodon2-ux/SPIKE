@@ -30,6 +30,24 @@ enum IdentityEffect: String, CaseIterable {
         case .vhs: "Short green and pink VHS glitches."
         }
     }
+
+    /// Seconds per Orbit turn.
+    static func orbitPeriod(_ strength: Double) -> TimeInterval { 20 - 13 * strength }
+    static func orbitAngle(elapsed: TimeInterval, strength: Double) -> Double {
+        guard strength > 0 else { return 0 }
+        let period = orbitPeriod(strength)
+        return elapsed.truncatingRemainder(dividingBy: period) * 360 / period
+    }
+    static func orbitStart(keepingAngleFrom start: Date, now: Date, strength: Double, next: Double) -> Date {
+        now.addingTimeInterval(-orbitAngle(elapsed: max(0, now.timeIntervalSince(start)), strength: strength)
+            / 360 * orbitPeriod(next))
+    }
+    static func checkOrbit() {
+        let start = Date(timeIntervalSinceReferenceDate: 0), now = start.addingTimeInterval(33)
+        let moved = orbitStart(keepingAngleFrom: start, now: now, strength: 0.2, next: 0.7)
+        precondition(abs(orbitAngle(elapsed: now.timeIntervalSince(moved), strength: 0.7)
+            - orbitAngle(elapsed: 33, strength: 0.2)) < 0.001, "Orbit must not jump while strength changes")
+    }
 }
 
 /// The same bounded image and effect are used in the wing and the settings preview.
@@ -73,8 +91,8 @@ struct IdentityEffectImage: View {
                 symbol(at: context.date)
                     .scaleEffect(identity.effect == .pulse ? 1 + 0.14 * strength * wave
                                  : identity.effect == .orbit && strength > 0 ? 0.92 : 1)
-                    .rotationEffect(.degrees(identity.effect == .orbit && strength > 0
-                        ? elapsed.truncatingRemainder(dividingBy: 20 - 13 * strength) * 360 / (20 - 13 * strength) : 0))
+                    .rotationEffect(.degrees(identity.effect == .orbit
+                        ? IdentityEffect.orbitAngle(elapsed: elapsed, strength: strength) : 0))
                     .opacity(identity.effect == .breathe ? 1 - 0.68 * strength * wave : 1)
                     .offset(x: identity.effect == .vhs ? jitter * burst * 0.6 : 0)
                     .shadow(color: color.opacity((identity.effect == .pulse ? wave : identity.effect == .orbit ? 0.65 : 0) * strength * 0.6),
@@ -119,13 +137,18 @@ struct IdentityEffectImage: View {
 struct IdentityAnchorView: View {
     @ObservedObject var identity: IdentityController
     var wingWidth: CGFloat = SurfaceLayout.wingWidth
+    var actions = DeepSettingsActions()
 
     var body: some View {
         IdentityEffectImage(identity: identity, edge: SurfaceLayout.miniTileSize,
             cornerRadius: SurfaceLayout.miniTileCornerRadius)
             .frame(width: wingWidth, height: 32)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("SPIKE: click to open or close, right-click for settings")
+            .accessibilityLabel("SPIKE")
+            .accessibilityHint("Opens or closes the surface")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { actions.toggleSurface() }
+            .accessibilityAction(named: "Settings") { actions.open() }
     }
 }
 

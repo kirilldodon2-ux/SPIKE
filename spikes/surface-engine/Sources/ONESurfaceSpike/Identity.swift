@@ -132,6 +132,7 @@ enum IdentityImages {
         panel.canChooseDirectories = false
         panel.prompt = "Choose"
         panel.message = "Your image or GIF for SPIKE's right wing"
+        panel.level = SurfaceLayout.dialogLevel
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let source = panel.url else { return }
         isLoading = true
@@ -164,7 +165,13 @@ enum IdentityImages {
 
     func setEffectStrength(_ value: Double) {
         guard value.isFinite else { return }
-        effectStrength = min(1, max(0, value))
+        let next = min(1, max(0, value))
+        if effect == .orbit {
+            // The turn period depends on strength; keep the current angle instead of jumping.
+            effectStarted = IdentityEffect.orbitStart(keepingAngleFrom: effectStarted, now: Date(),
+                                                      strength: effectStrength, next: next)
+        }
+        effectStrength = next
         defaults.set(effectStrength, forKey: "identity.effectStrength")
     }
 
@@ -177,12 +184,14 @@ enum IdentityImages {
         let alert = NSAlert()
         alert.messageText = "Couldn't change the SPIKE image"
         alert.informativeText = error.localizedDescription
+        alert.window.level = SurfaceLayout.dialogLevel
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
 }
 
 @MainActor func checkIdentityImages() {
+    IdentityEffect.checkOrbit()
     do {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

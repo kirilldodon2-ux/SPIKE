@@ -15,10 +15,8 @@ struct SurfaceGlassSettings: Equatable, Sendable {
     var depth: Double = 0
     static let standard = SurfaceGlassSettings()
     static let maxDepth = 0.4
-    /// Clear glass barely diffuses; a light built-in veil keeps ink readable over white windows.
-    static let clearBaseVeil = 0.18
-    /// Veil actually drawn: the user's depth plus the clear-glass base.
-    var effectiveVeil: Double { min(0.6, depth + (isClear ? Self.clearBaseVeil : 0)) }
+    /// Tint and depth back to none. Clear or frosted is a separate choice and stays.
+    var resettingSliders: SurfaceGlassSettings { SurfaceGlassSettings(isClear: isClear) }
 
     private static let clearKey = "surface.glass.clear"
     private static let tintKey = "surface.glass.tint"
@@ -88,6 +86,8 @@ struct SurfaceAppearance: Equatable, Sendable {
     var usesSystemColors = false
     // Resolved only on the view's copy. Saved RGB/Rainbow are never replaced.
     private var systemColors: SurfaceSystemColors?
+    // Theme behind the glass, also known only to the view's copy.
+    private var themeIsDark = false
     static let black = SurfaceAppearance(backgroundRGB: .zero)
     private static let defaultsKey = "surface.background.sRGB"
     private static let transparencyKey = "surface.background.transparent"
@@ -111,34 +111,57 @@ struct SurfaceAppearance: Equatable, Sendable {
         }
     }
     var isGlass: Bool { material == .glass }
-    var hasSystemPalette: Bool { systemColors != nil }
+    /// Glass is tinted with the saved colour; the system palette belongs to the solid surface.
+    private var palette: SurfaceSystemColors? { isGlass ? nil : systemColors }
+    var hasSystemPalette: Bool { palette != nil }
     private var rendersRainbow: Bool { isRainbow && !hasSystemPalette }
+    /// Estimated colour of the glass itself: the theme's window colour, the tint over it, then the
+    /// veil. A strong tint can make light glass dark or dark glass light, and the ink must follow.
+    private func glassSurface(dark: Bool) -> SIMD3<Float> {
+        let base = SIMD3<Float>(repeating: dark ? 0.118 : 1)
+        let tinted = Self.mix(base, isRainbow ? Self.rainbowRGB[5] : backgroundRGB, Float(glass.tint))
+        return Self.mix(tinted, base, Float(glass.depth))
+    }
+    private var glassIsDark: Bool { Self.prefersWhite(on: glassSurface(dark: themeIsDark)) }
+    private static func prefersWhite(on rgb: SIMD3<Float>) -> Bool {
+        contrast(SIMD3(repeating: 1), rgb) >= contrast(.zero, rgb)
+    }
+    /// Untinted glass keeps the system's own ink; a tint needs ink chosen against the result.
+    private var usesSystemInk: Bool { isGlass && glass.tint == 0 }
+    /// What actually lies under text and controls.
+    var groundRGB: SIMD3<Float> { isGlass ? glassSurface(dark: glassIsDark) : contrastRGB }
+    var usesLightText: Bool { Self.prefersWhite(on: groundRGB) }
+
+    /// The solid colour, even in glass. ASCII Flow reads this pair and must keep its look
+    /// (owner's request, 2026-12-27); text and controls use `groundRGB`.
     var contrastRGB: SIMD3<Float> {
         systemColors?.background ?? (rendersRainbow && !isGlass ? Self.rainbowReference : backgroundRGB)
     }
     var needsClearCanvas: Bool { isGlass || isTransparent || rendersRainbow }
 
-    var usesLightInk: Bool {
-        Self.contrast(SIMD3(repeating: 1), contrastRGB) >= Self.contrast(.zero, contrastRGB)
-    }
-    var inkRGB: SIMD3<Float> { systemColors?.primary ?? (usesLightInk ? SIMD3(repeating: 1) : .zero) }
-    var secondaryRGB: SIMD3<Float> { systemColors?.secondary ?? readable(Self.mix(contrastRGB, inkRGB, 0.60)) }
-    var mutedRGB: SIMD3<Float> { systemColors?.muted ?? readable(Self.mix(contrastRGB, inkRGB, 0.35), minimum: 3) }
-    var headerRGB: SIMD3<Float> { systemColors?.primary ?? readable(Self.mix(contrastRGB, inkRGB, 0.90)) }
-    var surface: Color { Self.color(contrastRGB).opacity(isTransparent ? opacity : 1) }
+    var usesLightInk: Bool { Self.prefersWhite(on: contrastRGB) }
+    var inkRGB: SIMD3<Float> { palette?.primary ?? (usesLightText ? SIMD3(repeating: 1) : .zero) }
+    var secondaryRGB: SIMD3<Float> { palette?.secondary ?? readable(Self.mix(groundRGB, inkRGB, 0.60)) }
+    var mutedRGB: SIMD3<Float> { palette?.muted ?? readable(Self.mix(groundRGB, inkRGB, 0.35), minimum: 3) }
+    var headerRGB: SIMD3<Float> { palette?.primary ?? readable(Self.mix(groundRGB, inkRGB, 0.90)) }
+    var surface: Color { Self.color(groundRGB).opacity(isTransparent ? opacity : 1) }
     @ViewBuilder var background: some View {
         if rendersRainbow {
             RainbowSurfaceBackground(colors: Self.rainbowRGB.map(Self.color))
                 .opacity(isTransparent ? opacity : 1)
         } else { surface }
     }
-    var primary: Color { isGlass ? .primary : Self.color(inkRGB) }
-    var secondary: Color { isGlass ? .secondary : Self.color(secondaryRGB) }
-    var muted: Color { isGlass ? .secondary.opacity(0.7) : Self.color(mutedRGB) }
-    var header: Color { isGlass ? .primary.opacity(0.9) : Self.color(headerRGB) }
-    var accent: Color { isGlass ? .accentColor : Self.color(systemColors?.accent ?? readable(SIMD3(0, 0.82, 0.9))) }
+    var primary: Color { usesSystemInk ? .primary : Self.color(inkRGB) }
+    // Over clear glass the system's secondary ink is too faint next to text from other windows.
+    var secondary: Color { usesSystemInk ? (glass.isClear ? .primary.opacity(0.74) : .secondary) : Self.color(secondaryRGB) }
+    var muted: Color { usesSystemInk ? (glass.isClear ? .primary.opacity(0.52) : .secondary.opacity(0.7)) : Self.color(mutedRGB) }
+    var header: Color { usesSystemInk ? .primary.opacity(0.9) : Self.color(headerRGB) }
+    var accent: Color { isGlass ? .accentColor : Self.color(palette?.accent ?? readable(SIMD3(0, 0.82, 0.9))) }
     var recording: Color { isGlass ? .red : Self.color(readable(SIMD3(1, 0.23, 0.19))) }
-    var oppositeInk: Color { usesLightInk ? .black : .white }
+    var oppositeInk: Color { usesLightText ? .black : .white }
+    /// What actually lies under the ink, without transparency.
+    var opaqueSurface: Color { Self.color(groundRGB) }
+    var inkOutline: Color { isGlass ? Color(nsColor: .windowBackgroundColor) : oppositeInk }
     /// The SPIKE colour used to tint glass, independent of transparency.
     var tintColor: Color { Self.color(isRainbow ? Self.rainbowRGB[5] : backgroundRGB) }
     var nsColor: NSColor {
@@ -148,7 +171,7 @@ struct SurfaceAppearance: Equatable, Sendable {
 
     /// Limit state fills near middle grey so even pressed controls keep legible ink.
     func fillRGB(_ amount: Float) -> SIMD3<Float> {
-        let backgroundRGB = contrastRGB
+        let backgroundRGB = groundRGB
         let secondary = secondaryRGB
         let requested = Self.mix(backgroundRGB, inkRGB, amount)
         guard Self.contrast(secondary, requested) < 4.5 else { return requested }
@@ -169,9 +192,9 @@ struct SurfaceAppearance: Equatable, Sendable {
     private func fillAlpha(_ amount: Float) -> Float {
         // An opaque fill would cover the gradient or leave tiles on a clear surface.
         let rgb = fillRGB(amount)
-        let delta = inkRGB - contrastRGB
+        let delta = inkRGB - groundRGB
         let index = (0..<3).max { abs(delta[$0]) < abs(delta[$1]) }!
-        let fraction = (rgb[index] - contrastRGB[index]) / delta[index]
+        let fraction = (rgb[index] - groundRGB[index]) / delta[index]
         return max(0, min(1, fraction))
     }
 
@@ -188,6 +211,12 @@ struct SurfaceAppearance: Equatable, Sendable {
         return value
     }
 
+    func resolvingTheme(dark: Bool) -> SurfaceAppearance {
+        var value = self
+        value.themeIsDark = dark
+        return value
+    }
+
     func resettingColor() -> SurfaceAppearance {
         var value = Self.black
         value.material = material
@@ -198,7 +227,7 @@ struct SurfaceAppearance: Equatable, Sendable {
     func pressOpacity(_ requested: Double, on background: SIMD3<Float>? = nil,
                       ink: SIMD3<Float>? = nil) -> Double {
         if isGlass { return requested }
-        let background = background ?? contrastRGB, ink = ink ?? inkRGB
+        let background = background ?? groundRGB, ink = ink ?? inkRGB
         var low = Float(requested), high: Float = 1
         if Self.contrast(Self.mix(background, ink, low), background) >= 4.5 { return requested }
         for _ in 0..<16 {
@@ -210,7 +239,7 @@ struct SurfaceAppearance: Equatable, Sendable {
     }
 
     private func readable(_ candidate: SIMD3<Float>, minimum: Float = 4.5) -> SIMD3<Float> {
-        let backgroundRGB = contrastRGB
+        let backgroundRGB = groundRGB
         if Self.contrast(candidate, backgroundRGB) >= minimum { return candidate }
         var low: Float = 0, high: Float = 1
         for _ in 0..<16 {
@@ -350,6 +379,13 @@ struct SurfaceAppearance: Equatable, Sendable {
         tuned.save(to: defaults)
         precondition(load(from: defaults).glass == tuned.glass, "Glass settings must persist")
         precondition(tuned.resettingColor().glass == tuned.glass, "Colour reset keeps glass settings")
+        precondition(tuned.glass.resettingSliders == SurfaceGlassSettings(isClear: true),
+                     "Resetting tint and depth must not switch clear glass off")
+        var systemGlass = tuned
+        systemGlass.usesSystemColors = true
+        precondition(SurfaceAppearance(color: .red, preserving: systemGlass)?.usesSystemColors == false,
+                     "Choosing a colour is the way out of System colours in glass")
+        checkGlassInk()
         tuned.glass = .standard
         tuned.save(to: defaults)
         precondition(load(from: defaults).glass == .standard)
@@ -414,6 +450,38 @@ struct SurfaceAppearance: Equatable, Sendable {
     }
 }
 
+/// Glass must obey the same rule as the solid surface: ink stays readable for any tint.
+private func checkGlassInk() {
+    let white = SIMD3<Float>(repeating: 1)
+    func glass(_ rgb: SIMD3<Float>, tint: Double, depth: Double = 0, clear: Bool = false,
+               dark: Bool) -> SurfaceAppearance {
+        var value = SurfaceAppearance(backgroundRGB: rgb)
+        value.material = .glass
+        value.glass = SurfaceGlassSettings(isClear: clear, tint: tint, depth: depth)
+        return value.resolvingTheme(dark: dark)
+    }
+    precondition(!glass(.zero, tint: 0, dark: false).usesLightText && glass(.zero, tint: 0, dark: true).usesLightText,
+                 "Untinted glass follows the theme, not the saved colour")
+    for dark in [false, true] {
+        let value = glass(SIMD3(0.2, 0.4, 0.6), tint: 0.84, dark: dark)
+        precondition(value.contrastRGB == SIMD3(0.2, 0.4, 0.6), "ASCII Flow must keep its look in glass")
+    }
+    precondition(glass(.zero, tint: 0.84, dark: false).usesLightText, "Black glass needs white text in the light theme")
+    precondition(!glass(white, tint: 0.84, dark: true).usesLightText, "White glass needs black text in the dark theme")
+    for r in 0...4 { for g in 0...4 { for b in 0...4 { for step in 1...10 {
+        let rgb = SIMD3(Float(r), Float(g), Float(b)) / 4
+        for depth in [0, 0.4] { for clear in [false, true] { for dark in [false, true] {
+            let value = glass(rgb, tint: Double(step) / 10, depth: depth, clear: clear, dark: dark)
+            for ink in [value.inkRGB, value.secondaryRGB, value.headerRGB] {
+                precondition(SurfaceAppearance.contrast(ink, value.groundRGB) >= 4.499,
+                             "Tinted glass ink must contrast with the tinted surface")
+            }
+            precondition(SurfaceAppearance.contrast(value.mutedRGB, value.groundRGB) >= 2.999)
+        } } }
+    } } } }
+    print("Glass ink checks passed: 10,000 tinted combinations in both themes")
+}
+
 /// Its timeline only redraws the decorative background, never publishes app state.
 private struct RainbowSurfaceBackground: View {
     let colors: [Color]
@@ -457,7 +525,7 @@ private struct SurfaceInkLegibility: ViewModifier {
         let clearGlass = appearance.isGlass && appearance.glass.isClear
         let needsHalo = (appearance.isTransparent && !appearance.isGlass) || clearGlass
         // Glass ink follows the system scheme, so its halo uses the adaptive window colour.
-        let halo = clearGlass ? Color(nsColor: .windowBackgroundColor) : appearance.oppositeInk
+        let halo = appearance.inkOutline
         content.shadow(color: needsHalo ? halo.opacity(0.8) : .clear,
                        radius: needsHalo ? (clearGlass ? 1.2 : 0.8) : 0)
     }

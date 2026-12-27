@@ -5,7 +5,8 @@ import CoreServices
 /// background permission prompts, scripts, artwork downloads or app launches.
 @MainActor final class MusicPlayerAdapter {
     var onSnapshots: (([AmbientMediaSnapshot]) -> Void)?
-    var onDiagnostic: ((String?) -> Void)?
+    var onProblem: ((MusicPlayerEvents.Problem?) -> Void)?
+    var onCommandFailure: ((String) -> Void)?
     private var timer: DispatchSourceTimer?
     private var generation = 0
     private let queue = DispatchQueue(label: "local.one.music-player", qos: .utility)
@@ -32,7 +33,7 @@ import CoreServices
     private func deliver(_ result: MusicPlayerEvents.Reading, token: Int) {
         guard generation == token, timer != nil else { return }
         onSnapshots?(result.snapshots.map(\.snapshot))
-        onDiagnostic?(result.diagnostic)
+        onProblem?(result.problem)
     }
 
     /// After a transport command, read again shortly instead of waiting up to a full
@@ -92,8 +93,7 @@ import CoreServices
     func send(_ command: MusicPlayerEvents.Command, target: AmbientMediaSnapshot) {
         guard let source = target.sourceBundleIdentifier,
               let player = MusicPlayerEvents.Player(rawValue: source),
-              let process = MusicPlayerEvents.running(player),
-              let id = target.trackIdentifier else { return }
+              let process = MusicPlayerEvents.running(player) else { return }
         let pid = process.processIdentifier
         // Only play/pause gets an early re-read: its artwork does not change. A next/previous
         // read that lands before the system helper has the new cover blanked the artwork
@@ -101,9 +101,12 @@ import CoreServices
         if command == .toggle { refreshSoon(player) }
         commandQueue.async { [weak self] in
             do {
-                try MusicPlayerEvents.send(command, player: player, pid: pid, expectedTrackID: id)
+                try MusicPlayerEvents.send(command, player: player, pid: pid)
             } catch {
-                Task { @MainActor [weak self] in self?.onDiagnostic?("The player didn't accept the command. Try again") }
+                // A late reply is not a refusal: the player got the command, a retry would repeat it.
+                guard (error as NSError).code != errAETimeout else { return }
+                let message = "\(player.name) didn't accept the command. Try again"
+                Task { @MainActor [weak self] in self?.onCommandFailure?(message) }
             }
         }
     }
@@ -135,7 +138,19 @@ enum MusicPlayerEvents {
                 independentlyRead: true, independentReadAt: readAt)
         }
     }
-    struct Reading: Sendable { var snapshots: [Track] = []; var diagnostic: String? }
+    /// Why a running player cannot be read directly. Only the permission cases need the user.
+    enum Problem: Equatable, Sendable {
+        case needsConsent(Player), denied(Player), unreadable(Player)
+        var needsUser: Bool { if case .unreadable = self { false } else { true } }
+        var message: String {
+            switch self {
+            case .needsConsent(let player): "Click to let SPIKE control \(player.name)"
+            case .denied(let player): "\(player.name) control is off. Click to open System Settings"
+            case .unreadable(let player): "Couldn't refresh \(player.name); using system data"
+            }
+        }
+    }
+    struct Reading: Sendable { var snapshots: [Track] = []; var problem: Problem? }
 
     /// Per-player memory for the polling queue only. A tick re-reads just play state and
     /// the current track ID; title/artist/album/progress are fetched again when the track or
@@ -163,13 +178,19 @@ enum MusicPlayerEvents {
                 if let track { result.snapshots.append(track) }
             } catch {
                 cache?.entries[player] = nil
-                let error = error as NSError
-                result.diagnostic = error.code == errAEEventNotPermitted || error.code == errAEEventWouldRequireUserConsent
-                    ? "For music priority: Settings → More → Allow Spotify and Music…"
-                    : "Couldn't refresh \(player.name); using system data"
+                // One missed reading must not hide a problem that only the user can solve.
+                if result.problem?.needsUser != true { result.problem = problem(for: error, player: player) }
             }
         }
         return result
+    }
+
+    static func problem(for error: any Error, player: Player) -> Problem {
+        switch (error as NSError).code {
+        case errAEEventWouldRequireUserConsent: .needsConsent(player)
+        case errAEEventNotPermitted: .denied(player)
+        default: .unreadable(player)
+        }
     }
 
     /// Cheap path for the polling timer; falls back to the full `read` when anything changed.
@@ -251,12 +272,11 @@ enum MusicPlayerEvents {
             at: ProcessInfo.processInfo.systemUptime, rate: playing ? 1 : 0)
     }
 
-    static func send(_ command: Command, player: Player, pid: pid_t, expectedTrackID: String) throws {
-        // One ID read (not a full metadata read) keeps the command aimed at the shown track
-        // while letting it reach the player sooner.
+    /// Transport acts on whatever the player is on now, like its own buttons. Checking the shown
+    /// track here silently dropped every click made before the next 1 s reading; only seeking,
+    /// which is meaningless for another track, still revalidates.
+    static func send(_ command: Command, player: Player, pid: pid_t) throws {
         let address = NSAppleEventDescriptor(processIdentifier: pid)
-        guard try get(property(player.idProperty, of: property(code("pTrk"))), address: address).stringValue
-                == expectedTrackID else { return }
         _ = try event(player.commandClass, id: code(command.rawValue), address: address)
     }
 

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One source sample projected on the monotonic clock. Never retain progress
 /// across a source change or estimate it from the public audio fallback.
-struct TrackProgress {
+struct TrackProgress: Equatable {
     let duration: TimeInterval
     let position: TimeInterval
     let sampledAt: TimeInterval
@@ -48,6 +48,13 @@ struct TrackProgress {
         return sample(duration: duration, position: position, at: uptime - max(0, age), rate: rate)
     }
 
+    static let barWidth: CGFloat = 200
+
+    /// Time in which the bar grows by one Retina pixel, within what the time label needs.
+    /// Such a step is invisible, so nothing has to animate between the ticks: an animation that
+    /// always runs makes SwiftUI lay out the whole surface at display rate.
+    var tick: TimeInterval { min(0.25, max(0.05, duration / max(rate, 0.01) / Double(Self.barWidth * 2))) }
+
     static func label(_ seconds: TimeInterval) -> String {
         let seconds = Int(seconds)
         return seconds >= 3600
@@ -65,6 +72,7 @@ struct TrackProgressView: View {
     let seek: Seek
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surfaceAppearance) private var appearance
+    @State private var now = ProcessInfo.processInfo.systemUptime
     @State private var hover = false
     @State private var dragPosition: TimeInterval?
     @State private var pendingPosition: TimeInterval?
@@ -80,15 +88,21 @@ struct TrackProgressView: View {
     }
 
     var body: some View {
-        let now = ProcessInfo.processInfo.systemUptime
-        if active && progress.rate > 0 && progress.elapsed(at: now) < progress.duration {
-            TimelineView(.periodic(from: .now, by: reduceMotion ? 1 : 0.2)) { _ in
-                row(at: ProcessInfo.processInfo.systemUptime)
+        // A plain sleeping task instead of TimelineView: measured on macOS 27, TimelineView makes
+        // the hosting view lay out the whole surface 120 times a second, whatever its schedule.
+        row(at: max(now, progress.sampledAt))
+            .task(id: Clock(progress: progress, active: active, reduceMotion: reduceMotion)) {
+                now = ProcessInfo.processInfo.systemUptime
+                guard active, progress.rate > 0 else { return }
+                while progress.elapsed(at: now) < progress.duration {
+                    try? await Task.sleep(for: .seconds(reduceMotion ? 1 : progress.tick))
+                    guard !Task.isCancelled else { return }
+                    now = ProcessInfo.processInfo.systemUptime
+                }
             }
-        } else {
-            row(at: now)
-        }
     }
+
+    private struct Clock: Equatable { let progress: TrackProgress, active: Bool, reduceMotion: Bool }
 
     private func row(at now: TimeInterval) -> some View {
         let elapsed = dragPosition ?? pendingPosition ?? progress.elapsed(at: now)
@@ -114,9 +128,8 @@ struct TrackProgressView: View {
                             }
                         }
                         .frame(height: engaged ? 4 : 2)
-                        // Playback ticks at 5 Hz; a matching linear glide keeps the bar moving
-                        // continuously. While dragging the bar follows the pointer 1:1.
-                        .animation(reduceMotion || dragging ? nil : .linear(duration: 0.2), value: x)
+                        // Only a new track glides; playback and dragging move the bar directly.
+                        .animation(reduceMotion ? nil : .linear(duration: 0.2), value: progress.duration)
                         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.82), value: engaged)
                         .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.75), value: dragging)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -159,7 +172,7 @@ struct TrackProgressView: View {
                             Capsule().fill(appearance.primary.opacity(0.82)).frame(width: x)
                         }
                         .frame(height: 2)
-                        .animation(reduceMotion ? nil : .linear(duration: 0.2), value: x)
+                        .animation(reduceMotion ? nil : .linear(duration: 0.2), value: progress.duration)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(height: 13)
@@ -186,7 +199,7 @@ struct TrackProgressView: View {
         .font(.system(size: 9, weight: .medium))
         .monospacedDigit()
         .foregroundStyle(appearance.secondary)
-        .frame(maxWidth: 200)
+        .frame(maxWidth: TrackProgress.barWidth)
         .onChange(of: canSeek) { _, enabled in
             if !enabled { dragPosition = nil; pendingPosition = nil }
         }
@@ -230,5 +243,10 @@ func checkTrackProgress() {
     bad = payload; bad["timestamp"] = "invalid"
     precondition(TrackProgress.decode(bad, playing: true, receivedAt: now, uptime: 80) == nil)
     precondition(TrackProgress.label(3601) == "1:00:01")
+    for duration in [30.0, 95, 240, 7_200] {
+        let song = TrackProgress(duration: duration, position: 0, sampledAt: 0, rate: 1)
+        let step = Double(TrackProgress.barWidth) * song.tick / duration
+        precondition(song.tick <= 0.25 && step <= 0.501, "A tick must stay within one Retina pixel")
+    }
     print("Track progress checks passed: play/pause, anchored time/rate, clamp, malformed and missing timing.")
 }

@@ -17,6 +17,9 @@ import CoreAudio
     private var lastState: AmbientPlaybackState?
     private var lastSource: String?
     private var lastSourceIDs: [String] = []
+    private struct Owner { let name: String?; let bundleID: String? }
+    /// Resolved apps of the current sources only, so a steady player costs no app-list scan.
+    private var owners: [String: Owner] = [:]
     private let queue = DispatchQueue(label: "local.one.audio-observation", qos: .utility)
 
     func start() {
@@ -46,6 +49,7 @@ import CoreAudio
         lastState = nil
         lastSource = nil
         lastSourceIDs = []
+        owners = [:]
     }
 
     func togglePlayback() {}
@@ -71,8 +75,17 @@ import CoreAudio
     private func publish(_ reading: Reading) {
         var sources = Set<String>()
         var bundleIDs = Set<String>()
-        let apps = NSWorkspace.shared.runningApplications
+        var known: [String: Owner] = [:]
+        // Enumerating every running app is only needed when a new source starts to play.
+        lazy var apps = NSWorkspace.shared.runningApplications
         for source in reading.sources {
+            let key = "\(source.pid ?? -1) \(source.bundleID ?? "")"
+            if let owner = owners[key] {
+                known[key] = owner
+                sources.insert(owner.name ?? source.bundleID ?? "Unknown source")
+                if let id = owner.bundleID { bundleIDs.insert(id) }
+                continue
+            }
             let app = apps.first { $0.processIdentifier == source.pid && $0.activationPolicy == .regular }
                 ?? apps.filter { app in
                     guard let id = app.bundleIdentifier, let bundle = source.bundleID else { return false }
@@ -80,7 +93,12 @@ import CoreAudio
                 }.max { ($0.bundleIdentifier?.count ?? 0) < ($1.bundleIdentifier?.count ?? 0) }
             sources.insert(app?.localizedName ?? source.bundleID ?? "Unknown source")
             if let id = app?.bundleIdentifier ?? source.bundleID { bundleIDs.insert(id) }
+            // An unresolved owner may still be launching; look for it again next time.
+            if let app, source.pid != nil {
+                known[key] = Owner(name: app.localizedName, bundleID: app.bundleIdentifier ?? source.bundleID)
+            }
         }
+        owners = known
         var next = Self.snapshot(sources: sources.sorted(), failed: reading.failed)
         next.audioSourceBundleIdentifiers = bundleIDs.sorted()
         publish(snapshot: next)

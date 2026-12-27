@@ -40,8 +40,11 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
     private var recordingRequestID = UUID()
     private var workerRecordingRequested = false
     private var finishCallbacks: [() -> Void] = []
+    private var messageExpiry: Task<Void, Never>?
     var onVisibilityHoldEnded: (() -> Void)?
     var keepsMirrorOpen: Bool { recordingState != .idle }
+    /// The first camera prompt pulls the pointer away; Mirror waits for the answer instead of closing.
+    var holdsSurface: Bool { keepsMirrorOpen || status == .requesting }
 
     init() {
         let worker = MirrorCaptureWorker()
@@ -73,9 +76,9 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
                 guard let self, self.recordingRequestID == id else { return }
                 switch result {
                 case .saved(let url):
-                    self.lastCaptureMessage = "Video saved to \(url.deletingLastPathComponent().lastPathComponent)"
-                case .cancelled: self.lastCaptureMessage = "Recording cancelled"
-                case .failed(let message): self.lastCaptureMessage = message
+                    self.show("Video saved to \(url.deletingLastPathComponent().lastPathComponent)")
+                case .cancelled: self.show("Recording cancelled")
+                case .failed(let message): self.show(message, for: Self.problemDuration)
                 }
                 self.endRecordingState()
             }
@@ -86,7 +89,7 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
                 self.isCapturing = false
                 switch result {
                 case .success(let url):
-                    self.lastCaptureMessage = "Saved to \(url.deletingLastPathComponent().lastPathComponent)"
+                    self.show("Saved to \(url.deletingLastPathComponent().lastPathComponent)")
                     self.captureGeneration += 1
                     self.shutterFlash = true
                     let generation = self.captureGeneration
@@ -96,9 +99,22 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
                         self.shutterFlash = false
                     }
                 case .failure(let message):
-                    self.lastCaptureMessage = message
+                    self.show(message, for: Self.problemDuration)
                 }
             }
+        }
+    }
+
+    private static let problemDuration: TimeInterval = 8
+
+    /// A finished result covers the preview only briefly; progress messages stay until replaced.
+    private func show(_ message: String, for duration: TimeInterval = 3) {
+        lastCaptureMessage = message
+        messageExpiry?.cancel()
+        messageExpiry = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self, self.lastCaptureMessage == message else { return }
+            self.lastCaptureMessage = nil
         }
     }
 
@@ -126,10 +142,12 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
                 guard let self, self.isActive, self.permissionRequestID == requestID else { return }
                 if granted {
+                    // Stay open: the click asked for this preview. The next hover out closes it.
                     self.status = .starting
                     self.worker.start()
                 } else {
                     self.status = .denied
+                    self.onVisibilityHoldEnded?()
                 }
             }
         case .denied, .restricted:
@@ -160,6 +178,7 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
         guard isActive, status == .ready, !isCapturing, recordingState == .idle else { return }
         recordingState = .preparing
         shutterFlash = false
+        messageExpiry?.cancel()
         lastCaptureMessage = "Preparing recording…"
         let id = UUID()
         recordingRequestID = id
@@ -174,7 +193,7 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
             guard let self, self.isActive, self.recordingRequestID == id,
                   self.recordingState == .preparing else { return }
             guard granted else {
-                self.lastCaptureMessage = "Video with sound needs microphone access in macOS settings"
+                self.show("Video with sound needs microphone access in macOS settings", for: Self.problemDuration)
                 self.endRecordingState()
                 return
             }
@@ -187,10 +206,11 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
         guard recordingState == .preparing || recordingState == .recording else { return }
         if !workerRecordingRequested {
             recordingRequestID = UUID() // An unanswered microphone prompt cannot start later.
-            lastCaptureMessage = "Recording cancelled"
+            show("Recording cancelled")
             endRecordingState()
         } else {
             recordingState = .saving
+            messageExpiry?.cancel()
             lastCaptureMessage = "Saving video…"
             worker.stopRecording()
         }
@@ -223,6 +243,7 @@ private let mirrorFolderDefaultsKey = "mirrorSaveFolder"
         panel.directoryURL = saveFolder
         panel.prompt = "Choose"
         panel.message = "Folder for Mirror photos and videos"
+        panel.level = SurfaceLayout.dialogLevel
         guard panel.runModal() == .OK, let url = panel.url else { return }
         saveFolder = url
         UserDefaults.standard.set(url.path, forKey: mirrorFolderDefaultsKey)
@@ -282,29 +303,104 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
     private var recordingAnnounced = false
     private var recordingTimeout: DispatchWorkItem?
     private var notifications: [NSObjectProtocol] = []
+    private var videoDevice: AVCaptureDevice?
+    /// Mirror is open. Recovery never starts a camera the user has already closed.
+    private var wanted = false
+    private var restarts = 0
+    private var retryPending = false
+    private static let maximumRestarts = 3
 
     func start() {
         queue.async { [self] in
-            if !configured {
-                guard configure() else {
-                    onConfigurationFailure?()
-                    return
-                }
-            }
-            if !session.isRunning { session.startRunning() }
-            guard session.isRunning else {
+            wanted = true
+            restarts = 0
+            observeSession()
+            run()
+        }
+    }
+
+    /// Queue-confined: opens the camera, choosing it again when the previous one is gone.
+    private func run() {
+        if configured, videoDevice?.isConnected != true { unconfigure() }
+        if !configured {
+            guard configure() else {
                 onConfigurationFailure?()
                 return
             }
-            onReady?()
+        }
+        if !session.isRunning { session.startRunning() }
+        guard session.isRunning else {
+            onConfigurationFailure?()
+            return
+        }
+        onReady?()
+    }
+
+    private func unconfigure() {
+        session.beginConfiguration()
+        session.inputs.forEach { session.removeInput($0) }
+        session.outputs.forEach { session.removeOutput($0) }
+        session.commitConfiguration()
+        videoDevice = nil
+        configured = false
+    }
+
+    /// The clip is finished and saved, never resumed; only the live preview comes back.
+    private func lostCamera() {
+        finishRecording()
+        latestBuffer = nil
+        onConfigurationFailure?()
+    }
+
+    private func recover() {
+        lostCamera()
+        guard wanted, !retryPending, restarts < Self.maximumRestarts else { return }
+        restarts += 1
+        retryPending = true
+        queue.asyncAfter(deadline: .now() + 1) { [self] in
+            retryPending = false
+            if wanted { run() }
+        }
+    }
+
+    private func observeSession() {
+        guard notifications.isEmpty else { return }
+        func observe(_ name: Notification.Name, _ object: Any?,
+                     _ handle: @escaping @Sendable (MirrorCaptureWorker, String?) -> Void) {
+            notifications.append(NotificationCenter.default.addObserver(forName: name, object: object,
+                queue: nil) { [weak self] note in
+                let device = (note.object as? AVCaptureDevice)?.uniqueID
+                guard let self else { return }
+                self.queue.async { handle(self, device) }
+            })
+        }
+        observe(AVCaptureSession.wasInterruptedNotification, session) { worker, _ in worker.lostCamera() }
+        observe(AVCaptureSession.interruptionEndedNotification, session) { worker, _ in
+            // macOS may restart the session by itself, even after Mirror was closed.
+            if worker.wanted { worker.run() } else { worker.session.stopRunning() }
+        }
+        observe(AVCaptureSession.runtimeErrorNotification, session) { worker, _ in worker.recover() }
+        // Sleep or a locked screen can stop the session without an error or an interruption.
+        observe(AVCaptureSession.didStopRunningNotification, session) { worker, _ in
+            if worker.wanted, !worker.session.isRunning { worker.recover() }
+        }
+        observe(AVCaptureDevice.wasDisconnectedNotification, nil) { worker, device in
+            guard worker.configured, worker.videoDevice?.uniqueID == device else { return }
+            worker.lostCamera()
+            if worker.wanted { worker.run() }
+        }
+        observe(AVCaptureDevice.wasConnectedNotification, nil) { worker, _ in
+            if worker.wanted, !worker.configured { worker.run() }
         }
     }
 
     func stop() {
         queue.async { [self] in
+            wanted = false
             finishRecording()
             latestBuffer = nil
-            if session.isRunning { session.stopRunning() }
+            // Also while interrupted: otherwise macOS keeps the start request and resumes the camera.
+            session.stopRunning()
         }
     }
 
@@ -426,19 +522,8 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
             }
         }
         session.commitConfiguration()
+        videoDevice = device
         configured = true
-        for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
-            notifications.append(NotificationCenter.default.addObserver(forName: name, object: session,
-                queue: nil) { [weak self] _ in
-                guard let self else { return }
-                self.queue.async { [self] in
-                    // Finalize any acquired clip; no automatic recording restart after interruption.
-                    finishRecording()
-                    latestBuffer = nil
-                    onConfigurationFailure?()
-                }
-            })
-        }
         return true
     }
 
@@ -476,7 +561,7 @@ private final class MirrorCaptureWorker: NSObject, AVCaptureVideoDataOutputSampl
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         let date = formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let url = folder.appendingPathComponent("ONE Mirror \(date) \(UUID().uuidString.prefix(8)).jpg")
+        let url = folder.appendingPathComponent("SPIKE Mirror \(date) \(UUID().uuidString.prefix(8)).jpg")
         try data.write(to: url, options: .withoutOverwriting)
         return url
     }
@@ -617,7 +702,7 @@ struct MirrorToolView: View {
                     Text(message).font(.system(size: 10, weight: .medium)).foregroundStyle(appearance.primary)
                         .surfaceInkLegibility()
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(appearance.surface, in: Capsule())
+                        .background(appearance.opaqueSurface, in: Capsule())
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .padding(.bottom, 10)
                 }
@@ -627,7 +712,7 @@ struct MirrorToolView: View {
                     .padding((flash || recording) && !reduceMotion ? 6 : 1)
                     .opacity(flash || recording ? 1 : 0.5)
                     // The frame sits on live pixels, so outline it independently of the surface.
-                    .shadow(color: appearance.oppositeInk.opacity(0.8), radius: 0.75)
+                    .shadow(color: appearance.inkOutline.opacity(0.8), radius: 0.75)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: flash)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: recording)
                     .allowsHitTesting(false)

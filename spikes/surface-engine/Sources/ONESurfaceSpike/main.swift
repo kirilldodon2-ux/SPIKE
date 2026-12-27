@@ -33,10 +33,27 @@ import Darwin
         usesSideTabs ? SurfaceLayout.sideTabsVerticalPadding : SurfaceLayout.contentPadding
     }
     var mirrorCornerRadius: CGFloat { expandedCornerRadius - verticalContentPadding }
-    let ambientMedia = AmbientMediaController()
+    let ambientMedia: AmbientMediaController
     let mirror = MirrorController()
     let audioVisual = AudioVisualController(defaults: .standard)
     let identity = IdentityController()
+
+    /// Self-checks pass `observing: false`, so they never read players or start the helper.
+    init(observing: Bool = true) { ambientMedia = AmbientMediaController(observing: observing) }
+
+    /// Mirror opens only by an explicit click. A collapsed surface forgets it, so the next
+    /// hover shows Now Playing instead of turning the camera on.
+    func returnToMediaAfterCollapse() {
+        guard !expanded, contentMode != .media else { return }
+        selectSurfaceMode(.media, state: self)
+    }
+
+    /// A display, Space or wake refresh repositions the surface. It must not close one that is
+    /// in use: that would cut a Mirror recording or drop an open colour picker.
+    static func staysExpanded(expanded: Bool, settingsOpen: Bool, mirrorHeld: Bool,
+                              pickerOpen: Bool, pointerInside: Bool) -> Bool {
+        settingsOpen || (expanded && (mirrorHeld || pickerOpen || pointerInside))
+    }
 
     func updateVisualVisibility() {
         audioVisual.setVisible(expanded && contentMode == .media
@@ -53,6 +70,7 @@ struct SurfaceView: View {
         state.appearance.resolvingSystemColors(state.systemColors)
             .opaqueFallback(reduceTransparency || contrast == .increased,
             glassAvailable: SurfaceMaterialView.glassAvailable)
+            .resolvingTheme(dark: systemColorScheme == .dark)
     }
 
     var body: some View {
@@ -74,7 +92,7 @@ struct SurfaceView: View {
                         wingWidth: wingWidth)
                     Color.clear.frame(width: state.gap)
                     IdentityAnchorView(identity: state.identity,
-                        wingWidth: wingWidth)
+                        wingWidth: wingWidth, actions: state.settingsActions)
                 }
                 .accessibilityHidden(state.usesSideTabs && progress >= 0.99)
                 .frame(maxWidth: .infinity)
@@ -116,8 +134,9 @@ struct SurfaceView: View {
             .transaction { $0.animation = nil }
         }
         .environment(\.surfaceAppearance, appearance)
-        .environment(\.colorScheme, appearance.isGlass || appearance.usesSystemColors ? systemColorScheme
-                     : (appearance.usesLightInk ? .dark : .light))
+        // Glass follows its own ink too: controls, veil and material stay one consistent scheme.
+        .environment(\.colorScheme, appearance.hasSystemPalette ? systemColorScheme
+                     : (appearance.usesLightText ? .dark : .light))
     }
 }
 
@@ -258,10 +277,14 @@ struct SurfaceView: View {
     let state = SurfaceState()
     var panel: SurfacePanel!
     var host: SurfaceHost!
-    var virtual = false
-    var selectedDisplay: String?
+    private static let virtualKey = "surface.withoutNotch"
+    private static let displayKey = "surface.display"
+    var virtual = UserDefaults.standard.bool(forKey: AppDelegate.virtualKey)
+    /// Persistent display UUID. Kept while that display is unplugged; Automatic clears it.
+    var selectedDisplay = UserDefaults.standard.string(forKey: AppDelegate.displayKey)
     var geometry: SurfaceGeometry?
     var pendingCollapse: DispatchWorkItem?
+    private var pendingContentReset: DispatchWorkItem?
     var dragging = false
     var menuOpen = false
 
@@ -289,7 +312,9 @@ struct SurfaceView: View {
             resetColor: { [weak self] in self?.restoreSurfaceColor() },
             changeOpacity: { [weak self] value in self?.changeSurfaceOpacity(value) },
             changeGlass: { [weak self] value in self?.changeGlass(value) },
-            additional: { [weak self] in self?.showAdditionalSettings() })
+            additional: { [weak self] in self?.showAdditionalSettings() },
+            toggleSurface: { [weak self] in self?.toggleExpanded() },
+            open: { [weak self] in self?.showSettings() })
         // Below this level the system menu can intercept the notch hover/click.
         panel.level = .statusBar
         // Keep the anchored utility surface out of Exposé's window rearrangement.
@@ -327,7 +352,7 @@ struct SurfaceView: View {
         }
         state.mirror.onVisibilityHoldEnded = { [weak self] in
             guard let self, self.state.expanded, self.state.contentMode == .mirror,
-                  !self.panel.frame.contains(NSEvent.mouseLocation) else { return }
+                  !self.pointerIsInside else { return }
             self.hover(false)
         }
         panel.contentView = host
@@ -371,7 +396,7 @@ struct SurfaceView: View {
         // NSColorPanel can hide on deactivation without windowWillClose.
         NSColorPanel.shared.close()
         colorPickerOpen = false
-        hover(panel.frame.contains(NSEvent.mouseLocation))
+        hover(pointerIsInside)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -380,21 +405,30 @@ struct SurfaceView: View {
     }
 
     func displayID(_ screen: NSScreen) -> String {
-        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue ?? screen.localizedName
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return screen.localizedName
+        }
+        // The screen number changes between restarts; the display UUID does not.
+        guard let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+              let text = CFUUIDCreateString(nil, uuid) else { return number.stringValue }
+        return text as String
     }
 
     @objc func reconfigure() {
         pendingCollapse?.cancel()
         dragging = false
-        state.expanded = state.settingsOpen
-        state.updateVisualVisibility()
         let screens = NSScreen.screens
+        state.expanded = !screens.isEmpty && SurfaceState.staysExpanded(expanded: state.expanded,
+            settingsOpen: state.settingsOpen, mirrorHeld: state.mirror.holdsSurface,
+            pickerOpen: colorPickerHoldsSurface,
+            pointerInside: pointerIsInside)
+        state.updateVisualVisibility()
+        if !state.expanded { state.returnToMediaAfterCollapse() }
         guard let screen = screens.first(where: { displayID($0) == selectedDisplay })
                 ?? screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? screens.first else {
             panel.orderOut(nil)
             return
         }
-        if !screens.contains(where: { displayID($0) == selectedDisplay }) { selectedDisplay = nil }
         let next = SurfaceGeometry(screen: screen.frame, visible: screen.visibleFrame,
             inset: screen.safeAreaInsets.top, left: screen.auxiliaryTopLeftArea,
             right: screen.auxiliaryTopRightArea, virtual: virtual)
@@ -420,6 +454,9 @@ struct SurfaceView: View {
 
     func expand(_ value: Bool) {
         guard let geometry, state.expanded != value else { return }
+        pendingContentReset?.cancel()
+        // A hover that catches the surface mid-collapse must not restart the camera either.
+        if value { state.returnToMediaAfterCollapse() }
         state.expanded = value
         if !value {
             state.hoveredSideTab = nil
@@ -428,6 +465,11 @@ struct SurfaceView: View {
         }
         state.updateVisualVisibility()
         resize(to: geometry.frame(expanded: value, sideTabs: state.usesSideTabs, deep: state.settingsOpen))
+        guard !value else { return }
+        // Swap the content only once it is out of sight, never during the collapse.
+        let reset = DispatchWorkItem { [weak self] in self?.state.returnToMediaAfterCollapse() }
+        pendingContentReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34, execute: reset)
     }
 
     private func resize(to frame: NSRect) {
@@ -450,13 +492,16 @@ struct SurfaceView: View {
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.dragging, !self.menuOpen, !self.colorPickerHoldsSurface,
                   !self.state.settingsOpen,
-                  !self.state.mirror.keepsMirrorOpen,
-                  !self.panel.frame.contains(NSEvent.mouseLocation) else { return }
+                  !self.state.mirror.holdsSurface,
+                  !self.pointerIsInside else { return }
             self.expand(false)
         }
         pendingCollapse = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
     }
+
+    /// Counts the top pixel row, where the pointer rests against the screen edge.
+    private var pointerIsInside: Bool { NSMouseInRect(NSEvent.mouseLocation, panel.frame, false) }
 
     private var colorPickerHoldsSurface: Bool {
         colorPickerOpen && NSColorPanel.shared.isVisible
@@ -598,7 +643,7 @@ struct SurfaceView: View {
         screenItem.submenu = screens
         menu.addItem(screenItem)
         let auto = item("Automatic", #selector(selectScreen(_:)), in: screens)
-        auto.state = selectedDisplay == nil ? .on : .off
+        auto.state = NSScreen.screens.contains { displayID($0) == selectedDisplay } ? .off : .on
         for screen in NSScreen.screens {
             let entry = item(screen.localizedName, #selector(selectScreen(_:)), in: screens)
             entry.representedObject = displayID(screen)
@@ -630,6 +675,7 @@ struct SurfaceView: View {
         picker.delegate = self
         picker.setTarget(self)
         picker.setAction(#selector(surfaceColorChanged(_:)))
+        picker.level = SurfaceLayout.dialogLevel
         NSApp.activate(ignoringOtherApps: true)
         picker.makeKeyAndOrderFront(nil)
     }
@@ -712,7 +758,7 @@ struct SurfaceView: View {
         if colorPickerOpen, let window = notification.object as? NSColorPanel {
             window.setTarget(nil)
             colorPickerOpen = false
-            hover(panel.frame.contains(NSEvent.mouseLocation))
+            hover(pointerIsInside)
         }
     }
     @objc func openSelfieFolder() { state.mirror.openSavedFolder() }
@@ -746,7 +792,12 @@ struct SurfaceView: View {
         }
         rebuildMenu()
     }
-    @objc func toggleVirtual() { virtual.toggle(); reconfigure() }
+    @objc func toggleVirtual() {
+        virtual.toggle()
+        if virtual { UserDefaults.standard.set(true, forKey: Self.virtualKey) }
+        else { UserDefaults.standard.removeObject(forKey: Self.virtualKey) }
+        reconfigure()
+    }
     @objc func toggleSystemMedia() {
         state.ambientMedia.toggleExperimentalMedia()
         rebuildMenu()
@@ -756,8 +807,34 @@ struct SurfaceView: View {
         rebuildMenu()
     }
     @objc func requestMusicPermissions() { state.ambientMedia.requestMusicPermissions() }
-    @objc func selectScreen(_ sender: NSMenuItem) { selectedDisplay = sender.representedObject as? String; reconfigure() }
+    @objc func selectScreen(_ sender: NSMenuItem) {
+        selectedDisplay = sender.representedObject as? String
+        UserDefaults.standard.set(selectedDisplay, forKey: Self.displayKey)
+        reconfigure()
+    }
     @objc func quit() { NSApp.terminate(nil) }
+}
+
+/// Camera and recording rules that once broke silently. No window, camera or microphone is used.
+@MainActor func checkSurfaceLifecycle() {
+    let state = SurfaceState(observing: false)
+    state.expanded = true
+    selectSurfaceMode(.mirror, state: state)
+    state.returnToMediaAfterCollapse()
+    precondition(state.contentMode == .mirror, "An open Mirror stays open")
+    state.expanded = false
+    state.returnToMediaAfterCollapse()
+    precondition(state.contentMode == .media, "Hover after a collapse must not start the camera")
+    func stays(expanded: Bool = true, settings: Bool = false, mirror: Bool = false,
+               picker: Bool = false, pointer: Bool = false) -> Bool {
+        SurfaceState.staysExpanded(expanded: expanded, settingsOpen: settings, mirrorHeld: mirror,
+                                   pickerOpen: picker, pointerInside: pointer)
+    }
+    precondition(stays(mirror: true), "A Space change must not cut a recording")
+    precondition(stays(settings: true) && stays(picker: true) && stays(pointer: true) && !stays())
+    precondition(!stays(expanded: false, mirror: true, picker: true, pointer: true),
+                 "A refresh never opens a closed surface")
+    print("Surface lifecycle checks passed: Mirror opens by click only, refresh keeps a recording, picker and settings.")
 }
 
 /// The clear-glass fix overrides an undocumented AppKit hook; report loudly if AppKit drops it.
@@ -779,6 +856,7 @@ if CommandLine.arguments.contains("--self-test") {
     checkGeometry()
     checkMediaStates()
     checkMediaSourceSelection()
+    checkMediaRecovery()
     checkTrackProgress()
     MusicPlayerEvents.checkDescriptors()
     checkSystemMediaDecoding()
@@ -789,6 +867,7 @@ if CommandLine.arguments.contains("--self-test") {
     checkVisualReactivity()
     checkVisualAudioLifecycle()
     checkSurfaceTermination()
+    checkSurfaceLifecycle()
     checkArtworkPalette()
     checkASCIIFlow()
     checkVisualStyle()
@@ -812,6 +891,7 @@ if CommandLine.arguments.contains("--self-test") {
 } else if CommandLine.arguments.contains("--media-self-test") {
     checkMediaStates()
     checkMediaSourceSelection()
+    checkMediaRecovery()
     checkTrackProgress()
     MusicPlayerEvents.checkDescriptors()
     checkSystemMediaDecoding()
@@ -821,7 +901,7 @@ if CommandLine.arguments.contains("--self-test") {
     for value in reading.snapshots {
         print("\(value.player.name): \(value.playing ? "playing" : "paused"), current track metadata available")
     }
-    if let diagnostic = reading.diagnostic { print(diagnostic) }
+    if let problem = reading.problem { print(problem.message) }
     if reading.snapshots.isEmpty { print("No independently readable music source") }
 } else if CommandLine.arguments.contains("--favorites-self-test") {
     checkMusicFavorites()
@@ -868,7 +948,7 @@ if CommandLine.arguments.contains("--self-test") {
     let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, S_IRUSR | S_IWUSR)
     guard lockFD >= 0 else {
         let alert = NSAlert()
-        alert.messageText = "Couldn't start ONE"
+        alert.messageText = "Couldn't start SPIKE"
         alert.informativeText = "Couldn't open the lock file: " + String(cString: strerror(errno))
         alert.runModal()
         exit(1)
@@ -878,7 +958,7 @@ if CommandLine.arguments.contains("--self-test") {
         close(lockFD)
         if error == EWOULDBLOCK { exit(0) }
         let alert = NSAlert()
-        alert.messageText = "Couldn't start ONE"
+        alert.messageText = "Couldn't start SPIKE"
         alert.informativeText = "Couldn't check for a single instance: " + String(cString: strerror(error))
         alert.runModal()
         exit(1)

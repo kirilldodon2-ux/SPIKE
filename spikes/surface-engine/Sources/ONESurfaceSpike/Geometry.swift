@@ -24,6 +24,8 @@ enum SurfaceLayout {
     // Fixed tabs/footer need 110 pt; leave a usable row in the scroll viewport.
     static let minimumDeepSettingsHeight: CGFloat = 160
     static let deepBottomClearance: CGFloat = 12
+    /// SPIKE floats above ordinary windows, so its own dialogs must open at the same level.
+    static let dialogLevel = NSWindow.Level.statusBar
 
     // Read the menu bar's standard font in points; display scaling remains macOS-owned.
     static var menuBarFont: NSFont { NSFont.menuBarFont(ofSize: 0) }
