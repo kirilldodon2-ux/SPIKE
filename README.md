@@ -83,11 +83,11 @@ Pick one in **Deep SPIKE → Visual**. The letters are the track's own title, ar
 
 ### Words, as they are sung
 
-Turn on **Add lyrics** under Press. The song opens with its title, artist and album, then each word steps into the poster when it is sung. No timed words for a track? Press simply stays Press.
+Choose Press and let the song play. It opens with its title, artist and album, then each word steps into the poster when it is sung. No timed words for a track? Press simply stays Press.
 
 ![Press on White Flag, with the word being sung as the largest row](docs/assets/spike-press-lyrics.png)
 
-This is the one thing in SPIKE that uses the network, and it is off until you turn it on: the title, artist, album and length of the current song go to [LRCLIB](https://lrclib.net), a community lyrics database. Coverage and timing depend on what people have added there.
+This is the one thing in SPIKE that uses the network. While Press is open, the title, artist, album and length of the current song go to [LRCLIB](https://lrclib.net), a community lyrics database. Switch **Add lyrics** off under Press and nothing is sent. Coverage and timing depend on what people have added there.
 
 ## A quick look at yourself
 
@@ -168,7 +168,7 @@ The current screenshots show owner use and appearance choices. They are not a cl
 
 ## Local by design
 
-No SPIKE account, telemetry or cloud upload. Camera use is explicit, recordings stay local, and audio samples are analysed in memory without PCM files. The only network request is the optional **Add lyrics** lookup, off by default; browser pages are never looked up. macOS manages the permissions for each feature.
+No SPIKE account, telemetry or cloud upload. Camera use is explicit, recordings stay local, and audio samples are analysed in memory without PCM files. The only network request is the **Add lyrics** lookup: it runs only while Press is open, can be switched off, and never covers browser pages. macOS manages the permissions for each feature.
 
 Some diagnostic errors can include media metadata. [Data and permissions](docs/PRIVACY.md).
 

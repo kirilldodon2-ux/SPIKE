@@ -205,11 +205,12 @@ struct VisualInk: Equatable {
         precondition(first.enabled && first.style == .flow, "The accepted visual stays the default")
         first.style = .sand
         first.strength = 0.3
-        precondition(!first.addsLyrics, "Looking lyrics up online must be the owner's own choice")
-        first.addsLyrics = true
+        precondition(first.addsLyrics, "Press sings by default")
+        first.addsLyrics = false
         first.toggle()
         let second = AudioVisualController(defaults: defaults)
-        precondition(second.style == .sand && abs(second.strength - 0.3) < 0.001 && !second.enabled && second.addsLyrics)
+        precondition(second.style == .sand && abs(second.strength - 0.3) < 0.001 && !second.enabled && !second.addsLyrics,
+                     "Switching the online lookup off must be remembered")
         second.toggle()
         second.rendererFailed("check")
         precondition(AudioVisualController(defaults: defaults).enabled, "A failure must not be remembered as a choice")

@@ -9,7 +9,7 @@ These notices remain applicable independently of the licence selected for SPIKE.
 
 The vendored helper records revision `73f14ab1568371e6e3c44063f21c34c5e2712c4d` in [UPSTREAM_REVISION](spikes/surface-engine/vendor/mediaremote-adapter/UPSTREAM_REVISION). The local notice has been checked against the current upstream BSD notice; a full byte-for-byte provenance audit of that revision is not claimed.
 
-The optional Add lyrics switch asks the public [LRCLIB](https://lrclib.net) service for timed lyrics. No lyrics are bundled with SPIKE or saved by it; rights in the lyrics remain with their owners.
+Unless Add lyrics is switched off, the Press visual asks the public [LRCLIB](https://lrclib.net) service for timed lyrics. No lyrics are bundled with SPIKE or saved by it; rights in the lyrics remain with their owners.
 
 System fonts, SF Symbols and macOS frameworks are used through the operating system; their font/framework binaries are not redistributed as SPIKE source. The original identity image has a separate branding/assets decision pending. No licence for third-party music or album artwork is granted by this document.
 

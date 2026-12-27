@@ -5,7 +5,7 @@ Public installation preview `v0.1.0-preview.8`, app version 0.1.0, build 8. SPIK
 ## Changed in preview.8 · press play
 
 - **Five new visuals.** Press, Fall and Collage are set from the track's own title, artist and album. Sand and Drops draw with the sound. Colours come from the cover. Flow stays exactly as it was. Choose one in Deep SPIKE → Visual; the choice, the switch and the intensity are remembered.
-- **Add lyrics.** A switch inside Press, off by default. The song opens with its cover information, then words appear one by one as they are sung. Timed lyrics come from [LRCLIB](https://lrclib.net); the current song's title, artist, album and length are sent there, only for music players and only while Press is open. Nothing is saved to disk. [Data and permissions](PRIVACY.md).
+- **Words as they are sung.** Inside Press the song opens with its cover information, then words appear one by one as they are sung. Timed lyrics come from [LRCLIB](https://lrclib.net); the current song's title, artist, album and length are sent there, only for music players and only while Press is open. Nothing is saved to disk. This is on by default; switch **Add lyrics** off under Press and nothing is sent. [Data and permissions](PRIVACY.md).
 - **The camera opens only by a click.** After Mirror closes, the next hover shows Now Playing instead of turning the camera on.
 - **Recordings are not cut.** Switching Spaces or displays no longer closes SPIKE while it records. If the camera disconnects, the clip is saved and the preview returns when the camera does.
 - **Every click counts.** Quick repeated next and previous clicks all reach Spotify and Music.

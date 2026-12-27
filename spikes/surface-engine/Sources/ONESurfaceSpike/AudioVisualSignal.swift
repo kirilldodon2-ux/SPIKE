@@ -398,8 +398,9 @@ extension VisualAudioWorker {
     @Published private(set) var diagnostic: String?
     @Published var strength: Float = 0.65 { didSet { defaults?.set(strength, forKey: Self.strengthKey) } }
     @Published var style = VisualStyle.flow { didSet { defaults?.set(style.rawValue, forKey: Self.styleKey) } }
-    /// Sung words inside Press. Off until the owner turns it on: it is SPIKE's only network feature.
-    @Published var addsLyrics = false { didSet { defaults?.set(addsLyrics, forKey: Self.lyricsKey) } }
+    /// Sung words inside Press, SPIKE's only network feature. On by the owner's decision (2026-12-27);
+    /// Flow is the default visual, so nothing is looked up until someone chooses Press.
+    @Published var addsLyrics = true { didSet { defaults?.set(addsLyrics, forKey: Self.lyricsKey) } }
     @Published private(set) var lyrics: LyricsLoader.Answer?
     private static let lyricsKey = "visual.lyrics"
     private let lyricsLoader = LyricsLoader()
@@ -424,7 +425,7 @@ extension VisualAudioWorker {
             let saved = defaults.float(forKey: Self.strengthKey)
             if saved.isFinite { strength = min(1, max(0, saved)) }
         }
-        addsLyrics = defaults.bool(forKey: Self.lyricsKey)
+        if defaults.object(forKey: Self.lyricsKey) != nil { addsLyrics = defaults.bool(forKey: Self.lyricsKey) }
         if let saved = defaults.string(forKey: Self.styleKey).flatMap(VisualStyle.init) { style = saved }
     }
 
