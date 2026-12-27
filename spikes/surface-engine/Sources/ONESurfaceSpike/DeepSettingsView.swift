@@ -289,6 +289,15 @@ private struct DeepVisualSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            DeepSegments(title: "Visual", selection: $controller.style,
+                         options: VisualStyle.allCases.map { ($0, $0.title) },
+                         disabled: controller.enabled ? [] : Set(VisualStyle.allCases))
+            controls
+        }
+    }
+
+    private var controls: some View {
         DeepColumns {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Audio-reactive visual", isOn: Binding(get: { controller.enabled }, set: { value in

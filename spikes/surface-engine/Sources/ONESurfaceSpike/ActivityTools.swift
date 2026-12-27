@@ -646,7 +646,8 @@ private struct AmbientMediaView: View {
                 progressRow.frame(height: 22)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if visual.enabled { AudioVisualStage(controller: visual, active: active, palette: controller.snapshot.visualPalette) }
+            if visual.enabled { AudioVisualStage(controller: visual, active: active, palette: controller.snapshot.visualPalette,
+                                                track: VisualTrack(controller.snapshot)) }
         }
     }
 

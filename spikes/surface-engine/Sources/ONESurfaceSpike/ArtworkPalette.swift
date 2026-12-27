@@ -4,6 +4,8 @@ import AppKit
 struct ArtworkPalette: Sendable {
     let primary: SIMD3<Float>
     let secondary: SIMD3<Float>
+    /// The cover's own two colours, not lifted for black. Filled shapes carry their own contrast.
+    var cover: (main: SIMD3<Float>, accent: SIMD3<Float>)? = nil
 
     static func extract(_ image: NSImage) -> ArtworkPalette? {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
@@ -38,14 +40,26 @@ struct ArtworkPalette: Sendable {
             let rgb = sums[index] / Float(counts[index])
             let top = max(rgb.x, max(rgb.y, rgb.z)), low = min(rgb.x, min(rgb.y, rgb.z))
             let saturation = top > 0 ? (top - low) / top : 0
-            return (rgb: rgb, score: Float(counts[index]) * (0.5 + saturation))
+            return (rgb: rgb, score: Float(counts[index]) * (0.5 + saturation), saturation: saturation * top,
+                    count: counts[index])
         }.sorted { $0.score > $1.score }
         guard let first = candidates.first else { return nil }
         let second = candidates.first { candidate in
             let delta = candidate.rgb - first.rgb
             return delta.x * delta.x + delta.y * delta.y + delta.z * delta.z > 0.09
         }?.rgb ?? first.rgb
-        return ArtworkPalette(primary: visible(first.rgb), secondary: visible(second))
+        // The accent is the most different colour, even a small one (a logo, a heart), because
+        // the second most frequent colour is usually a shade of the first.
+        let accent = candidates.filter { $0.count >= 3 }.map { candidate -> (rgb: SIMD3<Float>, score: Float) in
+            let delta = candidate.rgb - first.rgb
+            let distance = (delta * delta).sum().squareRoot()
+            return (candidate.rgb, distance < 0.3 ? 0
+                : distance * (0.15 + candidate.saturation) * Float(candidate.count).squareRoot().squareRoot())
+        }.max { $0.score < $1.score }
+        let light = luminance(first.rgb) > 0.3
+        let shade = first.rgb + (SIMD3<Float>(repeating: light ? 0 : 1) - first.rgb) * 0.45
+        return ArtworkPalette(primary: visible(first.rgb), secondary: visible(second),
+            cover: (first.rgb, (accent?.score ?? 0) > 0 ? accent!.rgb : shade))
     }
 
     static func luminance(_ rgb: SIMD3<Float>) -> Float {
@@ -84,5 +98,14 @@ func checkArtworkPalette() {
     context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
     let mono = ArtworkPalette.extract(NSImage(cgImage: context.makeImage()!, size: NSSize(width: 32, height: 32)))!
     precondition(mono.primary == mono.secondary && mono.primary.x == mono.primary.y)
-    print("Artwork palette checks passed: cover colors, dark-color contrast, monochrome")
+    // A small red mark on a yellow cover must win over a second yellow.
+    context.setFillColor(CGColor(srgbRed: 0.98, green: 0.90, blue: 0.05, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+    context.setFillColor(CGColor(srgbRed: 0.98, green: 0.92, blue: 0.40, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 32, height: 10))
+    context.setFillColor(CGColor(srgbRed: 0.92, green: 0.20, blue: 0.35, alpha: 1))
+    context.fill(CGRect(x: 14, y: 20, width: 3, height: 3))
+    let marked = ArtworkPalette.extract(context.makeImage()!)!.cover!
+    precondition(marked.main.x > 0.9 && marked.main.y > 0.8 && marked.accent.y < 0.5, "The accent must be a different colour")
+    print("Artwork palette checks passed: cover colors, dark-color contrast, monochrome, distinct accent")
 }

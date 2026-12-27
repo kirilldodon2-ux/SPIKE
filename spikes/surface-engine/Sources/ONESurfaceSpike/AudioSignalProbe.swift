@@ -12,6 +12,11 @@ struct ProbeFeatures: Sendable {
     var magnitudes = SIMD3<Float>(repeating: 0)
     var centroid: Float = 0
     var flux: Float = 0
+    /// 28 log-spaced bands, 40 Hz...14 kHz, in dB with a +4 dB/octave tilt so that music,
+    /// which falls off towards the treble, reads evenly. Not normalised per track.
+    var bandDecibels = ProbeFeatures.silentBands
+    static let bandCount = 28
+    static let silentBands = [Float](repeating: -140, count: bandCount)
 }
 
 final class ProbeSpectrum {
@@ -37,6 +42,7 @@ final class ProbeSpectrum {
     private var layoutRate: Double = 0
     private var bandBins: [Range<Int>] = []
     private var magnitudeBins: [Range<Int>] = []
+    private var logBands: [(bins: Range<Int>, position: Float, tilt: Float)] = []
 
     /// First bin whose centre frequency is >= hz, clamped to the analysed half-spectrum 1..<n/2.
     private static func bin(atOrAbove hz: Double, sampleRate: Double) -> Int {
@@ -55,6 +61,13 @@ final class ProbeSpectrum {
         }
         bandBins = [range(20, 250), range(250, 4000), range(4000, 20000)]
         magnitudeBins = [range(20, 320), range(320, 2800), range(2800, 11025)]
+        let bands = ProbeFeatures.bandCount
+        logBands = (0..<bands).map { band in
+            func hz(_ step: Double) -> Double { 40 * pow(350, (Double(band) + step) / Double(bands)) }
+            func bin(_ hz: Double) -> Double { min(Double(Self.count / 2 - 2), hz * Double(Self.count) / sampleRate) }
+            let lower = Int(bin(hz(0))), upper = max(lower, Int(bin(hz(1))))
+            return (lower..<(upper + 1), Float(bin(hz(0.5))), 4 * Float(log2(hz(0.5) / 1000)))
+        }
     }
 
     func features(left: [Float], right: [Float], sampleRate: Double) -> ProbeFeatures {
@@ -94,7 +107,16 @@ final class ProbeSpectrum {
         for (index, bins) in magnitudeBins.enumerated() { magnitudes[index] = vDSP.sum(magnitude[bins]) }
         return ProbeFeatures(rms: sqrt(sum / Float(n * 2)), peak: peak, bands: bands,
             magnitudes: magnitudes, centroid: total > 0 ? min(1, weighted / total / 8000) : 0,
-            flux: total > 0 ? min(1, flux / total) : 0)
+            flux: total > 0 ? min(1, flux / total) : 0,
+            bandDecibels: logBands.map { band in
+                // Low bands are narrower than two bins: interpolate instead of repeating one bin.
+                let level: Float
+                if band.bins.count < 3 {
+                    let index = Int(band.position), part = band.position - Float(index)
+                    level = magnitude[index] * (1 - part) + magnitude[index + 1] * part
+                } else { level = vDSP.maximum(magnitude[band.bins]) }
+                return 20 * log10(max(1e-7, level)) + band.tilt
+            })
     }
 }
 

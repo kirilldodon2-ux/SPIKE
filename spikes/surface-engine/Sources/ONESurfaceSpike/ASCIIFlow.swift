@@ -429,20 +429,32 @@ struct AudioVisualStage: View {
     @ObservedObject var controller: AudioVisualController
     let active: Bool
     var palette: ArtworkPalette? = nil
+    var track: VisualTrack? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.surfaceAppearance) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         ZStack {
             if !appearance.needsClearCanvas { appearance.surface }
-            if !reduceMotion {
-                ASCIIFlowCanvas(controller: controller, active: active, palette: palette)
-            }
+            if !reduceMotion { canvas }
         }
+        .onChange(of: track, initial: true) { _, next in controller.noteTrack(next) }
         .frame(width: SurfaceLayout.mediaTileSize, height: SurfaceLayout.mediaTileSize)
         .clipShape(RoundedRectangle(cornerRadius: SurfaceLayout.mediaTileCornerRadius, style: .continuous))
         .surfaceInkLegibility()
-        .accessibilityLabel("Audio-reactive flow")
+        .accessibilityLabel("Audio-reactive visual")
     }
+
+    @ViewBuilder private var canvas: some View {
+        let style = controller.style.resolved(for: track)
+        switch style {
+        case .flow: ASCIIFlowCanvas(controller: controller, active: active, palette: palette)
+        case .sand, .drops: FieldCanvas(controller: controller, active: active, style: style, ink: ink)
+        case .press, .fall, .collage:
+            if let track { TypeCanvas(controller: controller, active: active, style: style, track: track, ink: ink) }
+        }
+    }
+    private var ink: VisualInk { VisualInk(appearance: appearance, darkScheme: colorScheme == .dark, palette: palette) }
 }
 
 private extension SurfaceAppearance {

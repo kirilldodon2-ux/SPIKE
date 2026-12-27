@@ -35,7 +35,7 @@ import Darwin
     var mirrorCornerRadius: CGFloat { expandedCornerRadius - verticalContentPadding }
     let ambientMedia = AmbientMediaController()
     let mirror = MirrorController()
-    let audioVisual = AudioVisualController()
+    let audioVisual = AudioVisualController(defaults: .standard)
     let identity = IdentityController()
 
     func updateVisualVisibility() {
@@ -791,6 +791,9 @@ if CommandLine.arguments.contains("--self-test") {
     checkSurfaceTermination()
     checkArtworkPalette()
     checkASCIIFlow()
+    checkVisualStyle()
+    checkTypeVisual()
+    checkFieldVisual()
     checkIdentityImages()
     checkGlassActiveAppearance()
 } else if CommandLine.arguments.contains("--appearance-self-test") {
@@ -798,6 +801,14 @@ if CommandLine.arguments.contains("--self-test") {
     checkASCIIFlowAppearance()
 } else if CommandLine.arguments.contains("--geometry-self-test") {
     checkGeometry()
+} else if let flag = CommandLine.arguments.firstIndex(of: "--visual-self-test") {
+    // An optional folder after the flag receives the checked frames for a look by eye.
+    let folder = CommandLine.arguments.dropFirst(flag + 1).first.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    checkVisualReactivity()
+    checkArtworkPalette()
+    checkVisualStyle()
+    checkTypeVisual(savingTo: folder)
+    checkFieldVisual(savingTo: folder)
 } else if CommandLine.arguments.contains("--media-self-test") {
     checkMediaStates()
     checkMediaSourceSelection()

@@ -168,3 +168,129 @@ fragment float4 flowASCII(FlowVertex in [[stage_in]],
     if (transparent) return float4(color*coverage,coverage);
     return float4(mix(background,color,coverage),1);
 }
+
+// Sand and Drops. SPIKE's own shaders; output is always premultiplied over a clear canvas.
+struct FieldUniforms {
+    float4 clock;   // dt, seed, presence, pixels per point of a 140 pt stage / 2
+    float4 sound;   // energy, onset, reaction
+    float4 main;    // cover colour
+    float4 accent;  // second cover colour
+    float4 surface; // background estimate, ink polarity
+    float4 figureA; // plate mode n, m, amplitude
+    float4 figureB;
+};
+
+float fieldHash(float p) { p=fract(p*0.1031); p*=p+33.33; p*=p+p; return fract(p); }
+
+/// Cover hue kept, moved towards the ink only as far as the ratio needs.
+float3 fieldReadable(float3 color, constant FieldUniforms &u, float ratio) {
+    if (surfaceContrast(color,u.surface.rgb) >= ratio) return color;
+    float low=0, high=1;
+    for (int i=0; i<10; i++) {
+        float mid=(low+high)*0.5;
+        if (surfaceContrast(mix(color,float3(u.surface.w),mid),u.surface.rgb) >= ratio) high=mid; else low=mid;
+    }
+    return mix(color,float3(u.surface.w),high);
+}
+
+// Sand on a vibrating plate: grains leave the parts that move and settle on the still lines.
+float plateMode(float2 p, float4 mode) {
+    return mode.z*(cos(mode.x*M_PI_F*p.x)*cos(mode.y*M_PI_F*p.y)-cos(mode.y*M_PI_F*p.x)*cos(mode.x*M_PI_F*p.y));
+}
+float plate(float2 p, constant FieldUniforms &u) {
+    return plateMode(p,u.figureA)+plateMode(float2(1-p.x,p.y),u.figureB);
+}
+
+kernel void sandStep(device float4 *grains [[buffer(1)]], constant FieldUniforms &u [[buffer(0)]],
+                     uint id [[thread_position_in_grid]]) {
+    float4 grain=grains[id];
+    float dt=u.clock.x, seed=u.clock.y, onset=u.sound.y;
+    float a=fieldHash(float(id)*0.731+seed*61.7), b=fieldHash(float(id)*1.317+seed*37.3+5.0);
+    float respawn=fieldHash(float(id)*0.417+seed*19.1+9.0);
+    const float e=0.004;
+    float height=plate(grain.xy,u);
+    float2 slope=float2(plate(grain.xy+float2(e,0),u)-plate(grain.xy-float2(e,0),u),
+                        plate(grain.xy+float2(0,e),u)-plate(grain.xy-float2(0,e),u))/(2*e);
+    float2 pull=-height*slope/(dot(slope,slope)+6.0);
+    float shake=(0.010*u.sound.x+0.05*onset)*saturate(abs(height))+0.004*onset+0.0008;
+    grain.xy+=pull*min(1.0,dt*7.0)+(float2(a,b)-0.5)*2.0*shake*sqrt(dt*30.0);
+    if (any(grain.xy<0.03) || any(grain.xy>0.97) || respawn<dt*0.25) grain.xy=0.04+0.92*float2(b,a);
+    grain.z=abs(height);
+    grains[id]=grain;
+}
+
+struct SandVertex { float4 position [[position]]; float size [[point_size]]; float2 uv; float still; };
+SandVertex sandPoint(float4 grain, constant FieldUniforms &u, float size) {
+    float2 p=(grain.xy-0.5)*(1.0+u.sound.y*0.05)+0.5;
+    return {float4(p.x*2-1,1-p.y*2,0,1), max(1.0,size*u.clock.w), p, 1-saturate(grain.z*1.4)};
+}
+vertex SandVertex sandGlowVertex(uint id [[vertex_id]], device const float4 *grains [[buffer(1)]],
+                                 constant FieldUniforms &u [[buffer(0)]]) {
+    return sandPoint(grains[id],u,15.0+u.sound.y*7.0);
+}
+vertex SandVertex sandGrainVertex(uint id [[vertex_id]], device const float4 *grains [[buffer(1)]],
+                                  constant FieldUniforms &u [[buffer(0)]]) {
+    return sandPoint(grains[id],u,2.4+u.sound.y*0.8);
+}
+float3 sandCover(float2 uv, constant FieldUniforms &u) {
+    return mix(u.main.rgb,u.accent.rgb,saturate(uv.x*0.7+uv.y*0.3));
+}
+// The cover colour lies as a soft marker line; crisp grains on top contrast with SPIKE.
+fragment float4 sandGlow(SandVertex in [[stage_in]], float2 at [[point_coord]], constant FieldUniforms &u [[buffer(0)]]) {
+    float alpha=0.10*in.still*u.clock.z*smoothstep(0.5,0.0,length(at-0.5));
+    return float4(sandCover(in.uv,u)*alpha,alpha);
+}
+fragment float4 sandGrain(SandVertex in [[stage_in]], float2 at [[point_coord]], constant FieldUniforms &u [[buffer(0)]]) {
+    float3 cover=sandCover(in.uv,u);
+    float3 color=mix(mix(float3(u.surface.w),cover,0.22),fieldReadable(cover,u,2.2),saturate((1-in.still)*1.6));
+    float alpha=(0.22+0.72*in.still)*u.clock.z*smoothstep(0.5,0.35,length(at-0.5));
+    return float4(color*alpha,alpha);
+}
+
+// Nine liquid drops, one per slice of the spectrum. Clear centre, dense rim, its own light and shadow,
+// so the shape holds on any background without reading what is behind SPIKE.
+struct Drop { float4 place; float4 color; }; // x, y, radius
+float dropDistance(float2 p, constant Drop *drops) {
+    float result=1.0;
+    for (int i=0; i<9; i++) {
+        if (drops[i].place.z < 0.006) continue;
+        float d=length(p-drops[i].place.xy)-drops[i].place.z;
+        float h=max(0.075-abs(result-d),0.0)/0.075;
+        result=min(result,d)-h*h*0.075*0.25;
+    }
+    return result;
+}
+fragment float4 dropsFragment(FlowVertex in [[stage_in]], constant FieldUniforms &u [[buffer(0)]],
+                              constant Drop *drops [[buffer(1)]]) {
+    float2 p=in.uv;
+    const float e=0.004;
+    float soft=0.0045/max(0.5,u.clock.w), distance=dropDistance(p,drops);
+    float2 inside=smoothstep(0.5,0.42,abs(p-0.5));
+    float under=max(dropDistance(p-float2(0,0.018),drops),0.0);
+    float shadow=0.20*pow(saturate(1.0-under/0.05),2.0)*u.clock.z*inside.x*inside.y;
+    float coverage=smoothstep(soft,-soft,distance)*u.clock.z;
+    if (coverage <= 0.001) return float4(0,0,0,shadow);
+    float2 slope=float2(dropDistance(p+float2(e,0),drops)-dropDistance(p-float2(e,0),drops),
+                        dropDistance(p+float2(0,e),drops)-dropDistance(p-float2(0,e),drops))/(2*e);
+    float depth=saturate(-distance/0.085), rim=1-depth;
+    float3 normal=normalize(float3(slope*rim,0.25+0.95*sqrt(saturate(1-rim*rim))));
+    float3 tint=0;
+    float sum=0;
+    for (int i=0; i<9; i++) {
+        if (drops[i].place.z < 0.006) continue;
+        float w=exp(-max(length(p-drops[i].place.xy)-drops[i].place.z,-0.02)*22.0)*drops[i].place.z;
+        tint+=drops[i].color.rgb*w; sum+=w;
+    }
+    tint/=max(sum,1e-4);
+    tint=saturate(mix(float3(dot(tint,float3(0.3,0.6,0.1))),tint,1.35));
+    const float3 light=normalize(float3(-0.45,-0.75,0.55));
+    float shine=pow(saturate(dot(normal,normalize(light+float3(0,0,1)))),70.0);
+    float gathered=pow(saturate(dot(normal.xy,normalize(float2(0.45,0.75)))),2.0)*rim;
+    float3 color=tint*(0.86+0.2*depth);
+    // A see-through yellow on black turns to swamp: on dark the body is fuller and the rim lighter.
+    color=mix(color,tint*mix(0.62,0.80,u.surface.w),smoothstep(0.80,1.0,rim)*0.8);
+    color+=mix(tint,float3(1),0.45)*gathered*0.55*(1-smoothstep(0.86,1.0,rim));
+    float alpha=max(mix(mix(0.44,0.86,u.surface.w),0.96,pow(rim,2.2)),shine)*coverage;
+    color=saturate(mix(color,float3(1),shine*0.95));
+    return float4(color*alpha,alpha+shadow*(1-alpha));
+}

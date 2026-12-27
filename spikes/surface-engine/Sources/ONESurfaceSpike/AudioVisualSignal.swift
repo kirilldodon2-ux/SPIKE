@@ -11,7 +11,14 @@ struct VisualAudioFrame: Sendable {
     var onset: Float = 0
     var hue: Float = 0.5
     var character: Float = 0
+    /// 28 log bands, 0...1. Unlike bass/mid/high these keep the track's own balance.
+    var levels = VisualAudioFrame.noLevels
+    /// Share of bass over the last seconds of this track, 0 airy ... 1 heavy.
+    var weight: Float = 0.5
+    /// Counts detected attacks, so that a renderer never misses or repeats one.
+    var hits: UInt32 = 0
     var timestamp: TimeInterval = 0
+    static let noLevels = [Float](repeating: 0, count: ProbeFeatures.bandCount)
 
     func fresh(at time: TimeInterval) -> VisualAudioFrame {
         time - timestamp < 0.25 ? self : VisualAudioFrame()
@@ -30,6 +37,42 @@ struct VisualReactivity {
     private var previousBass: Float = 0
     private var count = 0
     private var lastTime: TimeInterval = 0
+    private var ceiling: Float = -30
+    private var listened: Float = 0
+    private var silence: Float = 0
+
+    /// Fast bands must stay lively on every track; the slow balance belongs to one track.
+    mutating func forgetTrack() {
+        listened = 0
+        ceiling = -30
+        frame.weight = 0.5
+    }
+
+    /// Absolute balance: loudness is only partly levelled, bands are never divided by their own mean.
+    private mutating func updateBalance(_ measured: ProbeFeatures, sounding: Bool, dt: Float) {
+        guard sounding else {
+            silence += dt
+            if silence > 1.2 { forgetTrack() }
+            for band in frame.levels.indices { frame.levels[band] *= exp(-dt * 9) }
+            return
+        }
+        silence = 0
+        listened += dt
+        let top = measured.bandDecibels.max() ?? -140
+        ceiling += (top - ceiling) * (1 - exp(-dt * (top > ceiling ? 11 : 0.12)))
+        let reference = ceiling * 0.7 - 22 * 0.3
+        for band in frame.levels.indices {
+            let open = min(1, max(0, (measured.bandDecibels[band] - reference + 32) / 32))
+            let level = open * open.squareRoot()
+            frame.levels[band] += (level - frame.levels[band])
+                * (1 - exp(-dt * (level > frame.levels[band] ? 40 : 9)))
+        }
+        let total = measured.magnitudes.x + measured.magnitudes.y + measured.magnitudes.z
+        guard total > 0 else { return }
+        let weight = min(1, max(0, (measured.magnitudes.x / total - 0.08) / 0.64))
+        // Learns the first seconds quickly, then settles into a six-second memory.
+        frame.weight += (weight - frame.weight) * min(1, dt / min(6, listened + 0.15))
+    }
 
     mutating func update(_ measured: ProbeFeatures, at time: TimeInterval) -> VisualAudioFrame {
         let dt = Float(lastTime == 0 ? 1.0 / 30 : min(0.1, max(0.001, time - lastTime)))
@@ -58,6 +101,7 @@ struct VisualReactivity {
         previousBass = relative.x
         if hit {
             lastOnset = time
+            frame.hits &+= 1
             frame.onset = min(1, max(0.45, (measured.flux - fluxAverage) * 2 + max(0, relative.x - 1) * 0.4))
         } else { frame.onset *= exp(-dt * 11) }
         fluxAverage += (measured.flux - fluxAverage) * (1 - exp(-dt * 3))
@@ -78,6 +122,7 @@ struct VisualReactivity {
             frame.character += (character - frame.character) * colorRate
         }
         if !sounding { frame.onset = 0 }
+        updateBalance(measured, sounding: sounding, dt: dt)
         frame.timestamp = time
         return frame
     }
@@ -113,7 +158,36 @@ func checkVisualReactivity() {
     var brightFrame = VisualAudioFrame()
     for i in 0..<80 { brightFrame = brightModel.update(bright, at: 1 + Double(i) / 30) }
     precondition(brightFrame.character > base.character + 0.4 && abs(brightFrame.hue - base.hue) > 0.15)
-    print("Visual reactivity checks passed: bass-only kick, no sustained-bass retrigger, spectral onset, silence, stale frame, palette")
+    precondition(kickFrame.hits == 1 && heldBass.hits == 1, "One kick must be counted exactly once")
+    checkVisualBalance()
+    print("Visual reactivity checks passed: bass-only kick, no sustained-bass retrigger, spectral onset, silence, stale frame, palette, track balance and its reset")
+}
+
+/// Two tracks that the per-track normalisation makes equal must still look different here.
+private func checkVisualBalance() {
+    func settle(_ magnitudes: SIMD3<Float>, loud: Range<Int>, model: inout VisualReactivity) -> VisualAudioFrame {
+        var bands = [Float](repeating: -70, count: ProbeFeatures.bandCount)
+        for band in loud { bands[band] = -24 }
+        let sound = ProbeFeatures(rms: 0.1, peak: 0.3, bands: [0.03, 0.03, 0.03], magnitudes: magnitudes,
+            centroid: 0.3, flux: 0, bandDecibels: bands)
+        var result = VisualAudioFrame()
+        for i in 0..<240 { result = model.update(sound, at: 1 + Double(i) / 30) }
+        return result
+    }
+    var heavyModel = VisualReactivity(), airyModel = VisualReactivity()
+    let heavy = settle(SIMD3(0.3, 0.05, 0.03), loud: 0..<8, model: &heavyModel)
+    let airy = settle(SIMD3(0.01, 0.15, 0.2), loud: 18..<28, model: &airyModel)
+    precondition(abs(heavy.bass - airy.bass) < 0.05, "The normalised bass is expected to be equal")
+    precondition(heavy.weight > 0.9 && airy.weight < 0.1, "The track balance must survive")
+    precondition(heavy.levels[3] > 0.8 && heavy.levels[24] < 0.1)
+    precondition(airy.levels[24] > 0.8 && airy.levels[3] < 0.1)
+    let quiet = ProbeFeatures(rms: 0, peak: 0, bands: [0, 0, 0])
+    var rest = heavy
+    for i in 1...45 { rest = heavyModel.update(quiet, at: 9 + Double(i) / 30) }
+    precondition(rest.weight == 0.5 && rest.levels.allSatisfy { $0 < 0.01 }, "A pause must forget the track")
+    airyModel.forgetTrack()
+    let next = settle(SIMD3(0.3, 0.05, 0.03), loud: 0..<8, model: &airyModel)
+    precondition(next.weight > 0.9, "A new track must not inherit the previous balance")
 }
 
 // A contended producer drops a buffer instead of waiting for analysis/UI.
@@ -189,6 +263,7 @@ final class VisualAudioWorker: @unchecked Sendable {
     private let intent = OSAllocatedUnfairLock(initialState: Intent())
     private let queue = DispatchQueue(label: "local.one.visual-audio", qos: .userInitiated)
     private let makeCapture: @Sendable () throws -> any VisualAudioCapture
+    private let trackRevision = OSAllocatedUnfairLock(initialState: 0)
     private static let retryDelays: [Double] = [0.1, 0.3, 0.8]
     // Capture/analysis/timer state belongs to queue. Only intent crosses queues.
     private var tap: (any VisualAudioCapture)?
@@ -201,6 +276,9 @@ final class VisualAudioWorker: @unchecked Sendable {
         }
         return SystemAudioTap()
     }) { self.makeCapture = makeCapture }
+
+    /// The analysis queue picks this up on its next frame; the caller never waits.
+    func trackChanged() { trackRevision.withLock { $0 &+= 1 } }
 
     private func request() -> UInt64? {
         intent.withLock {
@@ -244,6 +322,7 @@ final class VisualAudioWorker: @unchecked Sendable {
             var right = left
             var lastFrames: UInt64 = 0
             var model = VisualReactivity()
+            var track = trackRevision.withLock { $0 }
             let began = ProcessInfo.processInfo.systemUptime
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now(), repeating: 1.0 / 30, leeway: .milliseconds(3))
@@ -257,6 +336,8 @@ final class VisualAudioWorker: @unchecked Sendable {
                 }
                 lastFrames = frames
                 let measured = analyzer.features(left: left, right: right, sampleRate: capture.sampleRate)
+                let current = trackRevision.withLock { $0 }
+                if current != track { track = current; model.forgetTrack() }
                 deliver(model.update(measured, at: time), nil)
             }
             self.timer = timer
@@ -315,16 +396,40 @@ extension VisualAudioWorker {
 @MainActor final class AudioVisualController: ObservableObject {
     @Published private(set) var enabled = true
     @Published private(set) var diagnostic: String?
-    @Published var strength: Float = 0.65
+    @Published var strength: Float = 0.65 { didSet { defaults?.set(strength, forKey: Self.strengthKey) } }
+    @Published var style = VisualStyle.flow { didSet { defaults?.set(style.rawValue, forKey: Self.styleKey) } }
+    private static let enabledKey = "visual.enabled", strengthKey = "visual.strength", styleKey = "visual.style"
+    private let defaults: UserDefaults?
     private(set) var frame = VisualAudioFrame()
     private let worker = VisualAudioWorker()
     private var visible = false
     private var running = false
     private var terminating = false
     private var generation = 0
+    private var track: VisualTrack?
 
+    /// Without defaults nothing is read or stored: diagnostics and checks stay isolated.
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        guard let defaults else { return }
+        if defaults.object(forKey: Self.enabledKey) != nil { enabled = defaults.bool(forKey: Self.enabledKey) }
+        if defaults.object(forKey: Self.strengthKey) != nil {
+            let saved = defaults.float(forKey: Self.strengthKey)
+            if saved.isFinite { strength = min(1, max(0, saved)) }
+        }
+        if let saved = defaults.string(forKey: Self.styleKey).flatMap(VisualStyle.init) { style = saved }
+    }
+
+    func noteTrack(_ next: VisualTrack?) {
+        guard next != track else { return }
+        track = next
+        worker.trackChanged()
+    }
+
+    // Only the owner's choice is remembered; a renderer failure turns it off for this run alone.
     func toggle() {
         enabled.toggle()
+        defaults?.set(enabled, forKey: Self.enabledKey)
         reconcile()
     }
 
