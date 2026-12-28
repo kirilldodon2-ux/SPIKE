@@ -16,7 +16,7 @@
 
 
 
-https://github.com/user-attachments/assets/3d969cb3-f4e0-495b-838f-92055fcb45cd
+<p align="center"><a href="https://github.com/kirilldodon2-ux/SPIKE/releases/download/v0.1.0-preview.8/SPIKE-press-play-film.mp4"><img src="docs/assets/spike-press-play.webp" width="100%" alt="SPIKE opens at the notch, plays two songs as drawn letters, takes a selfie and tucks back in"></a></p>
 
 <p align="center"><sub>PRESS PLAY · <a href="https://github.com/kirilldodon2-ux/SPIKE/releases/download/v0.1.0-preview.8/SPIKE-press-play-film.mp4">the film with sound (MP4, 22 MB)</a><br>“Spike” drawn by Kristi · Music in the film: Cocteau Twins, “Heaven or Las Vegas” · Oklou, “blade bird”</sub></p>
 

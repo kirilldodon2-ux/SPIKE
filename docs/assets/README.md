@@ -11,6 +11,7 @@ The first nine images were supplied and selected by the project owner for the SP
 | spike-colour-purple.png | Collapsed purple appearance |
 | spike-colour-orange.png | Collapsed orange appearance |
 | spike-visuals.gif | The six visuals rendered offscreen by SPIKE's own code, reacting to three tracks from the owner's screen recording; not a screen capture. Silent |
+| spike-press-play.webp | The press play film, silent and looping: drawn scenes and letters around SPIKE's own interface code; not a screen capture. “Spike” drawn by Kristi. Songs named in it belong to their artists |
 | spike-press-light.png | Running Press on light Liquid Glass |
 | spike-press-lyrics.png | Running Press with Add lyrics, one sung word on screen |
 | spike-sand.png | Running Sand |
